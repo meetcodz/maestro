@@ -1,0 +1,9 @@
+# Local auth token and runtime artifacts
+backend/.copilot-token
+backend/*.db
+backend/*.db-*
+backend/bin/
+
+# Node / extension build outputs
+extension/node_modules/
+extension/dist/

@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "Browser Copilot",
+  "version": "0.1.0",
+  "description": "Local-first AI browser assistant backed by a local Go service.",
+  "permissions": ["sidePanel", "tabs", "storage", "scripting"],
+  "host_permissions": ["http://*/*", "https://*/*"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "side_panel": {
+    "default_path": "src/sidepanel/index.html"
+  },
+  "action": {
+    "default_title": "Open Browser Copilot"
+  }
+}
