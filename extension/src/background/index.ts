@@ -201,6 +201,7 @@ async function connect(): Promise<void> {
       env.type === "browser.scroll_to_text" ||
       env.type === "browser.list_tabs" ||
       env.type === "browser.switch_tab" ||
+      env.type === "browser.new_tab" ||
       env.type === "browser.go_back"
     ) {
       const result = await executeBrowserCommand(env);

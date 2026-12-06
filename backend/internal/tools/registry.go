@@ -30,7 +30,9 @@ const (
 	ToolScrollToText   = "scroll_to_text"
 	ToolListTabs       = "list_tabs"
 	ToolSwitchTab      = "switch_tab"
+	ToolNewTab         = "new_tab"
 	ToolGoBack         = "go_back"
+	ToolSaveSiteHint   = "save_site_hint"
 )
 
 // Arguments represents validated tool arguments across all registered tools.
@@ -43,6 +45,9 @@ type Arguments struct {
 	PressEnter bool   `json:"press_enter,omitempty"`
 	Direction  string `json:"direction,omitempty"`
 	TabID      int    `json:"tab_id,omitempty"`
+	Offset     int    `json:"offset,omitempty"`
+	Domain     string `json:"domain,omitempty"`
+	Hint       string `json:"hint,omitempty"`
 }
 
 // Spec describes a registered browser tool, its JSON Schema, and its argument validator.
@@ -129,13 +134,23 @@ func NewDefaultRegistry() *Registry {
 	})
 	r.Register(Spec{
 		Name:        ToolGetPageContent,
-		Description: "Read the current webpage's text, any user-selected text, and visible clickable/typeable elements (with element_ref IDs like e1, e2). Call this before summarizing a page, answering questions about it, explaining selected text, or clicking/typing on the page.",
+		Description: "Read the current webpage's readable text (chunked by offset), headings outline, selected text, numbered result cards, and interactive elements. Pass offset (e.g. 5000) when has_more is true to read further down a long page.",
 		Risk:        RiskLow,
 		Parameters: map[string]any{
-			"type":       "object",
-			"properties": map[string]any{},
+			"type": "object",
+			"properties": map[string]any{
+				"offset": map[string]any{
+					"type":        "integer",
+					"description": "Character offset to start reading from (default 0). Use offset from previous chunk when has_more is true.",
+				},
+			},
 		},
-		Validate: func(args Arguments) (Arguments, error) { return args, nil },
+		Validate: func(args Arguments) (Arguments, error) {
+			if args.Offset < 0 {
+				return Arguments{}, errors.New("offset must be >= 0")
+			}
+			return args, nil
+		},
 	})
 	r.Register(Spec{
 		Name:        ToolClick,
@@ -297,6 +312,16 @@ func NewDefaultRegistry() *Registry {
 		},
 	})
 	r.Register(Spec{
+		Name:        ToolNewTab,
+		Description: "Open a blank new browser tab.",
+		Risk:        RiskLow,
+		Parameters: map[string]any{
+			"type":       "object",
+			"properties": map[string]any{},
+		},
+		Validate: func(args Arguments) (Arguments, error) { return args, nil },
+	})
+	r.Register(Spec{
 		Name:        ToolGoBack,
 		Description: "Navigate back to the previous page in the active browser tab's history.",
 		Risk:        RiskLow,
@@ -305,6 +330,34 @@ func NewDefaultRegistry() *Registry {
 			"properties": map[string]any{},
 		},
 		Validate: func(args Arguments) (Arguments, error) { return args, nil },
+	})
+	r.Register(Spec{
+		Name:        ToolSaveSiteHint,
+		Description: "Save a short, reusable navigation tip for a website domain (e.g. github.com) so future requests know where key menus or search inputs live.",
+		Risk:        RiskLow,
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"domain": map[string]any{
+					"type":        "string",
+					"description": "Website hostname, e.g. github.com",
+				},
+				"hint": map[string]any{
+					"type":        "string",
+					"description": "Concise navigation tip (max 300 chars).",
+				},
+			},
+			"required": []string{"domain", "hint"},
+		},
+		Validate: func(args Arguments) (Arguments, error) {
+			if args.Domain == "" || len(args.Domain) > 120 {
+				return Arguments{}, errors.New("domain must be 1..120 characters")
+			}
+			if args.Hint == "" || len(args.Hint) > 300 {
+				return Arguments{}, errors.New("hint must be 1..300 characters")
+			}
+			return args, nil
+		},
 	})
 	return r
 }

@@ -50,6 +50,9 @@ func Route(input string) Decision {
 	if lower == "go back" || lower == "back" || lower == "previous page" {
 		return Decision{Kind: IntentTool, ToolName: tools.ToolGoBack}
 	}
+	if lower == "new tab" || lower == "open new tab" || lower == "open a new tab" || lower == "go to new tab" {
+		return Decision{Kind: IntentTool, ToolName: tools.ToolNewTab}
+	}
 
 	for _, prefix := range navigatePrefixes {
 		if strings.HasPrefix(lower, prefix) {

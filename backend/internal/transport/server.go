@@ -197,6 +197,8 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 				s.sendError(send, "", sessionID, "missing_request_id", "request_id is required for user.command")
 				continue
 			}
+			// Preempt any still-running command in this session immediately.
+			callbacks.CancelSession()
 			go callbacks.HandleCommand(connCtx, send, sessionID, reqID, cmd)
 
 		default:

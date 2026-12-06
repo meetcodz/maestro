@@ -61,6 +61,17 @@ export async function runSwitchTab(
   };
 }
 
+export async function runNewTab(): Promise<BrowserResultPayload> {
+  const tab = await chrome.tabs.create({ active: true });
+  return {
+    success: true,
+    tab_id: tab.id,
+    url: tab.pendingUrl ?? tab.url ?? "chrome://newtab/",
+    title: tab.title ?? "New Tab",
+    message: "Opened a new tab.",
+  };
+}
+
 export async function runGoBack(): Promise<BrowserResultPayload> {
   const [activeTab] = await chrome.tabs.query({
     active: true,

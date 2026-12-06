@@ -1,15 +1,20 @@
 import type {
   BrowserClickPayload,
+  BrowserGetPageContentPayload,
   BrowserResultPayload,
   BrowserScrollPayload,
   BrowserTextTargetPayload,
   BrowserTypePayload,
+  PageCard,
   PageElement,
 } from "../messaging/protocol";
 
-const MAX_CONTENT_CHARS = 5000;
+const MAX_CHUNK_CHARS = 5000;
+const MAX_READABLE_TOTAL = 40000;
 const MAX_SELECTED_CHARS = 2000;
 const MAX_ELEMENTS = 55;
+const MAX_HEADINGS = 15;
+const MAX_CARDS = 10;
 const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "SVG", "TEMPLATE"]);
 const NOISE_LABELS = new Set([
   "Skip to content",
@@ -19,7 +24,7 @@ const NOISE_LABELS = new Set([
 ]);
 
 type ContentAction =
-  | { action: "get_page_content" }
+  | { action: "get_page_content"; payload?: BrowserGetPageContentPayload }
   | { action: "get_elements" }
   | { action: "click"; payload: BrowserClickPayload }
   | { action: "click_text"; payload: BrowserTextTargetPayload }
@@ -54,7 +59,7 @@ function isElementVisible(el: Element): boolean {
   return rect.width > 0 && rect.height > 0;
 }
 
-function extractReadableText(): string {
+function extractFullReadableText(): string {
   const candidates = Array.from(
     document.querySelectorAll("main, article, [role='main']")
   );
@@ -88,7 +93,7 @@ function extractReadableText(): string {
   });
 
   let current = walker.nextNode();
-  while (current && totalLen < MAX_CONTENT_CHARS) {
+  while (current && totalLen < MAX_READABLE_TOTAL) {
     const cleaned = (current.textContent ?? "").replace(/\s+/g, " ").trim();
     if (cleaned.length > 0) {
       parts.push(cleaned);
@@ -97,11 +102,28 @@ function extractReadableText(): string {
     current = walker.nextNode();
   }
 
-  const joined = parts.join(" ");
-  if (joined.length > MAX_CONTENT_CHARS) {
-    return joined.slice(0, MAX_CONTENT_CHARS) + "...";
+  return parts.join(" ").slice(0, MAX_READABLE_TOTAL);
+}
+
+function extractHeadings(): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const nodes = Array.from(document.querySelectorAll("h1, h2, h3"));
+  for (const h of nodes) {
+    if (out.length >= MAX_HEADINGS) break;
+    if (!isElementVisible(h)) continue;
+    const text = ((h as HTMLElement).innerText || h.textContent || "")
+      .replace(/[\uE000-\uF8FF]/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 90);
+    if (!text) continue;
+    const entry = `${h.tagName}: ${text}`;
+    if (seen.has(entry)) continue;
+    seen.add(entry);
+    out.push(entry);
   }
-  return joined;
+  return out;
 }
 
 function getAriaLabelledByText(el: Element): string {
@@ -224,8 +246,12 @@ function queryVisibleInteractive(): Element[] {
   );
 }
 
-function indexInteractiveElements(): PageElement[] {
+function buildElementSnapshot(): {
+  elements: PageElement[];
+  cards: PageCard[];
+} {
   elementMap.clear();
+  const domToRef = new WeakMap<Element, string>();
   const candidates = queryVisibleInteractive();
 
   const vh = window.innerHeight || 800;
@@ -247,22 +273,26 @@ function indexInteractiveElements(): PageElement[] {
 
   const indexed: PageElement[] = [];
   let counter = 1;
-  for (const el of candidates) {
-    if (indexed.length >= MAX_ELEMENTS) {
-      break;
-    }
+
+  const registerElement = (el: Element): string | null => {
+    const existing = domToRef.get(el);
+    if (existing) return existing;
+
     const label = getElementLabel(el);
     const tag = el.tagName.toLowerCase();
-    const inputType = el instanceof HTMLInputElement ? el.type : undefined;
-    const href =
-      el instanceof HTMLAnchorElement ? el.getAttribute("href") ?? undefined : undefined;
-
     if (!label && tag !== "input" && tag !== "textarea") {
-      continue;
+      return null;
     }
     if (NOISE_LABELS.has(label) || /^#\d+$/.test(label)) {
-      continue;
+      return null;
     }
+
+    const inputType = el instanceof HTMLInputElement ? el.type : undefined;
+    const resolvedHref =
+      el instanceof HTMLAnchorElement &&
+      (el.href.startsWith("http://") || el.href.startsWith("https://"))
+        ? el.href
+        : undefined;
 
     let valuePreview: string | undefined;
     if (
@@ -277,6 +307,7 @@ function indexInteractiveElements(): PageElement[] {
 
     const ref = `e${counter++}`;
     elementMap.set(ref, el);
+    domToRef.set(el, ref);
     indexed.push({
       ref,
       tag,
@@ -284,35 +315,134 @@ function indexInteractiveElements(): PageElement[] {
       region: getElementRegion(el),
       label: label || `(${tag})`,
       hints: getElementHints(el),
-      href: href && href.length <= 120 ? href : undefined,
+      href: resolvedHref && resolvedHref.length <= 140 ? resolvedHref : undefined,
       value: valuePreview,
     });
+    return ref;
+  };
+
+  for (const el of candidates) {
+    if (indexed.length >= MAX_ELEMENTS) {
+      break;
+    }
+    registerElement(el);
   }
-  return indexed;
+
+  const cards = extractResultCards(registerElement);
+  return { elements: indexed, cards };
 }
 
-function handleGetPageContent(): BrowserResultPayload {
+function extractResultCards(
+  registerElement: (el: Element) => string | null
+): PageCard[] {
+  const cardSelector = [
+    "ytd-video-renderer",
+    "ytd-rich-item-renderer",
+    "[data-testid='results-list'] > div",
+    ".search-list > li",
+    ".Box-row",
+    "div[role='article']",
+    "article",
+  ].join(", ");
+
+  const containers = Array.from(document.querySelectorAll(cardSelector)).filter(
+    (c) => isElementVisible(c) && !isInOpenOverlay(c)
+  );
+
+  const cards: PageCard[] = [];
+  const seenRefs = new Set<string>();
+
+  for (const card of containers) {
+    if (cards.length >= MAX_CARDS) break;
+
+    const primaryLink =
+      card.querySelector("a#video-title") ||
+      card.querySelector("h1 a[href], h2 a[href], h3 a[href]") ||
+      card.querySelector("a[href*='/watch?v=']") ||
+      card.querySelector("a.hfpxzc") ||
+      Array.from(card.querySelectorAll("a[href]")).find((a) => {
+        const href = a.getAttribute("href") ?? "";
+        const lbl = getElementLabel(a);
+        return lbl.length >= 3 && href !== "#" && !href.startsWith("javascript:");
+      });
+
+    if (!primaryLink || !isElementVisible(primaryLink)) continue;
+
+    const title = getElementLabel(primaryLink);
+    if (!title || NOISE_LABELS.has(title)) continue;
+
+    const ref = registerElement(primaryLink);
+    if (!ref || seenRefs.has(ref)) continue;
+    seenRefs.add(ref);
+
+    const rawText = ((card as HTMLElement).innerText || card.textContent || "")
+      .replace(/[\uE000-\uF8FF]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    const meta = rawText
+      .replace(title, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 100);
+
+    const resolvedHref =
+      primaryLink instanceof HTMLAnchorElement &&
+      (primaryLink.href.startsWith("http://") ||
+        primaryLink.href.startsWith("https://"))
+        ? primaryLink.href
+        : undefined;
+
+    cards.push({
+      index: cards.length + 1,
+      ref,
+      title,
+      meta: meta || undefined,
+      href: resolvedHref && resolvedHref.length <= 140 ? resolvedHref : undefined,
+    });
+  }
+
+  return cards;
+}
+
+function handleGetPageContent(
+  payload?: BrowserGetPageContentPayload
+): BrowserResultPayload {
   const selected = (window.getSelection()?.toString() ?? "")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, MAX_SELECTED_CHARS);
+
+  const fullText = extractFullReadableText();
+  const offset = Math.max(0, Math.min(payload?.offset ?? 0, fullText.length));
+  const chunk = fullText.slice(offset, offset + MAX_CHUNK_CHARS);
+  const hasMore = offset + chunk.length < fullText.length;
+
+  const { elements, cards } = buildElementSnapshot();
 
   return {
     success: true,
     url: location.href,
     title: document.title,
     selected_text: selected,
-    content: extractReadableText(),
-    elements: indexInteractiveElements(),
+    content: chunk,
+    headings: extractHeadings(),
+    cards,
+    elements,
+    total_length: fullText.length,
+    offset,
+    has_more: hasMore,
   };
 }
 
 function handleGetElements(): BrowserResultPayload {
+  const { elements, cards } = buildElementSnapshot();
   return {
     success: true,
     url: location.href,
     title: document.title,
-    elements: indexInteractiveElements(),
+    headings: extractHeadings(),
+    cards,
+    elements,
   };
 }
 
@@ -355,7 +485,6 @@ function handleClickText(payload: BrowserTextTargetPayload): BrowserResultPayloa
     return label && !NOISE_LABELS.has(label);
   });
 
-  // Prefer exact label match first, then overlay/in-view substring match.
   let best: Element | null = null;
   let bestScore = -1;
 
@@ -432,7 +561,6 @@ function handleScrollToText(payload: BrowserTextTargetPayload): BrowserResultPay
     current = walker.nextNode();
   }
 
-  // Fallback for multi-span labels like <a><span>Conversation</span><span>38</span></a>.
   const blocks = Array.from(
     document.querySelectorAll("h1, h2, h3, h4, a, button, [role='tab'], [role='heading'], summary")
   );
@@ -570,7 +698,7 @@ if (!globals.__copilotContentInstalled) {
       try {
         switch (msg.action) {
           case "get_page_content":
-            sendResponse(handleGetPageContent());
+            sendResponse(handleGetPageContent(msg.payload));
             break;
           case "get_elements":
             sendResponse(handleGetElements());

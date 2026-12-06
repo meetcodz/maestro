@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
 	"sync"
 
@@ -15,10 +16,11 @@ const defaultHistoryWindow = 20
 
 // Manager assembles bounded LLM message context backed by SQLite or memory.
 type Manager struct {
-	mu     sync.Mutex
-	store  storage.Store
-	window int
-	inMem  map[string][]llm.Message
+	mu         sync.Mutex
+	store      storage.Store
+	window     int
+	inMem      map[string][]llm.Message
+	inMemHints map[string]string
 }
 
 // NewManager creates a conversation Manager. If store is nil, an in-memory store is used.
@@ -27,9 +29,10 @@ func NewManager(store storage.Store, window int) *Manager {
 		window = defaultHistoryWindow
 	}
 	return &Manager{
-		store:  store,
-		window: window,
-		inMem:  make(map[string][]llm.Message),
+		store:      store,
+		window:     window,
+		inMem:      make(map[string][]llm.Message),
+		inMemHints: make(map[string]string),
 	}
 }
 
@@ -149,4 +152,35 @@ func compactHistoricalToolResult(toolName, content string) string {
 		return content[:220] + "... [compacted]"
 	}
 	return content
+}
+
+// GetSiteHintForURL returns any saved domain navigation hint matching rawURL.
+func (m *Manager) GetSiteHintForURL(ctx context.Context, rawURL string) string {
+	parsed, err := url.Parse(rawURL)
+	if err != nil || parsed.Hostname() == "" {
+		return ""
+	}
+	host := strings.ToLower(parsed.Hostname())
+	if m.store != nil {
+		hint, err := m.store.GetSiteHint(ctx, host)
+		if err == nil && hint != "" {
+			return hint
+		}
+		return ""
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.inMemHints[host]
+}
+
+// SaveSiteHint persists a reusable domain navigation hint.
+func (m *Manager) SaveSiteHint(ctx context.Context, domain, hint string) error {
+	host := strings.ToLower(strings.TrimSpace(domain))
+	if m.store != nil {
+		return m.store.SaveSiteHint(ctx, host, hint)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.inMemHints[host] = hint
+	return nil
 }

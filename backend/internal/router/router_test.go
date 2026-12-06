@@ -38,6 +38,12 @@ func TestRoute(t *testing.T) {
 			wantKind: router.IntentUnknown,
 		},
 		{
+			name:     "go to new tab fast-path",
+			input:    "go to new tab",
+			wantKind: router.IntentTool,
+			wantTool: tools.ToolNewTab,
+		},
+		{
 			name:     "bare url",
 			input:    "https://go.dev/doc/",
 			wantKind: router.IntentTool,

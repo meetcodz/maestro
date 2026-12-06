@@ -37,6 +37,18 @@ func TestSQLiteStoreAndConversationManager(t *testing.T) {
 	if msgs[0].Role != "system" || msgs[1].Content != "second" || msgs[2].Content != "third" {
 		t.Fatalf("unexpected history ordering: %+v", msgs)
 	}
+
+	ghHint, err := store.GetSiteHint(ctx, "github.com")
+	if err != nil || ghHint == "" {
+		t.Fatalf("expected default github.com site hint, got %q, %v", ghHint, err)
+	}
+	if err := store.SaveSiteHint(ctx, "example.org", "Use top search box"); err != nil {
+		t.Fatalf("SaveSiteHint: %v", err)
+	}
+	got, err := store.GetSiteHint(ctx, "example.org")
+	if err != nil || got != "Use top search box" {
+		t.Fatalf("GetSiteHint = %q, %v", got, err)
+	}
 }
 
 func TestConversationPrunesStaleToolDumps(t *testing.T) {

@@ -1,5 +1,6 @@
 import type {
   BrowserClickPayload,
+  BrowserGetPageContentPayload,
   BrowserNavigatePayload,
   BrowserResultPayload,
   BrowserScrollPayload,
@@ -12,7 +13,13 @@ import type {
 import { runNavigate } from "./navigate";
 import { runOnActivePage } from "./page";
 import { runSearch } from "./search";
-import { runGetCurrentTab, runGoBack, runListTabs, runSwitchTab } from "./tabs";
+import {
+  runGetCurrentTab,
+  runGoBack,
+  runListTabs,
+  runNewTab,
+  runSwitchTab,
+} from "./tabs";
 
 export async function executeBrowserCommand(
   envelope: Envelope
@@ -26,7 +33,10 @@ export async function executeBrowserCommand(
       case "browser.get_current_tab":
         return await runGetCurrentTab();
       case "browser.get_page_content":
-        return await runOnActivePage({ action: "get_page_content" });
+        return await runOnActivePage({
+          action: "get_page_content",
+          payload: envelope.payload as BrowserGetPageContentPayload | undefined,
+        });
       case "browser.click":
         return await runOnActivePage(
           { action: "click", payload: envelope.payload as BrowserClickPayload },
@@ -64,6 +74,8 @@ export async function executeBrowserCommand(
         return await runListTabs();
       case "browser.switch_tab":
         return await runSwitchTab(envelope.payload as BrowserSwitchTabPayload);
+      case "browser.new_tab":
+        return await runNewTab();
       case "browser.go_back":
         return await runGoBack();
       default:

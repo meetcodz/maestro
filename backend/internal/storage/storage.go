@@ -22,11 +22,13 @@ type StoredMessage struct {
 	CreatedAt  time.Time
 }
 
-// Store defines conversation persistence operations.
+// Store defines conversation and domain-memory persistence operations.
 type Store interface {
 	AppendMessage(ctx context.Context, msg StoredMessage) error
 	ListRecentMessages(ctx context.Context, sessionID string, limit int) ([]StoredMessage, error)
 	ClearSession(ctx context.Context, sessionID string) error
+	GetSiteHint(ctx context.Context, domain string) (string, error)
+	SaveSiteHint(ctx context.Context, domain, hint string) error
 	Close() error
 }
 
@@ -67,9 +69,24 @@ CREATE TABLE IF NOT EXISTS messages (
 	created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_messages_session_id ON messages(session_id, id);
+
+CREATE TABLE IF NOT EXISTS site_hints (
+	domain TEXT PRIMARY KEY,
+	hint TEXT NOT NULL,
+	updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 `
 	if _, err := db.Exec(schema); err != nil {
 		return fmt.Errorf("migrate sqlite schema: %w", err)
+	}
+
+	defaults := map[string]string{
+		"github.com":      "Profile is under the [account/profile menu] button -> Profile. Active/authored pull requests are at /pulls. Quick search is triggered by clicking the search dialog button, then typing in the [overlay] input.",
+		"www.youtube.com": "Type search queries into the [typeable] search box with press_enter: true. To play a video, click the primary title link in Result Cards (never Action menu).",
+		"www.google.com":  "On Google Maps (/maps), type place/nearby queries into the [typeable] search input with press_enter: true, then read Result Cards or Page text before answering.",
+	}
+	for domain, hint := range defaults {
+		_, _ = db.Exec(`INSERT OR IGNORE INTO site_hints (domain, hint) VALUES (?, ?)`, domain, hint)
 	}
 	return nil
 }
@@ -144,6 +161,34 @@ func (s *SQLiteStore) ClearSession(ctx context.Context, sessionID string) error 
 	_, err := s.db.ExecContext(ctx, `DELETE FROM messages WHERE session_id = ?`, sessionID)
 	if err != nil {
 		return fmt.Errorf("clear session messages: %w", err)
+	}
+	return nil
+}
+
+// GetSiteHint retrieves a stored navigation hint for a normalized host/domain.
+func (s *SQLiteStore) GetSiteHint(ctx context.Context, domain string) (string, error) {
+	var hint string
+	err := s.db.QueryRowContext(ctx, `SELECT hint FROM site_hints WHERE domain = ?`, domain).Scan(&hint)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("query site hint: %w", err)
+	}
+	return hint, nil
+}
+
+// SaveSiteHint stores or updates a domain navigation hint.
+func (s *SQLiteStore) SaveSiteHint(ctx context.Context, domain, hint string) error {
+	_, err := s.db.ExecContext(
+		ctx,
+		`INSERT INTO site_hints (domain, hint, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)
+		 ON CONFLICT(domain) DO UPDATE SET hint = excluded.hint, updated_at = CURRENT_TIMESTAMP`,
+		domain,
+		hint,
+	)
+	if err != nil {
+		return fmt.Errorf("upsert site hint: %w", err)
 	}
 	return nil
 }

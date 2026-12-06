@@ -100,11 +100,19 @@ export async function runOnActivePage(
       res.url = tab.url ?? snapshot?.url ?? res.url;
       res.title = tab.title ?? snapshot?.title ?? res.title;
       res.tab_id = tab.id;
-      if (snapshot?.success && snapshot.elements) {
-        res.elements = snapshot.elements;
+      if (snapshot?.success) {
+        if (snapshot.elements) {
+          res.elements = snapshot.elements;
+        }
+        if (snapshot.cards) {
+          res.cards = snapshot.cards;
+        }
+        if (snapshot.headings) {
+          res.headings = snapshot.headings;
+        }
       }
       if (res.url && res.url !== url) {
-        res.message = `${res.message ?? "Completed."} Navigated to ${res.url} (${res.title || "loaded"}). Stop calling tools if this completes the user's request.`;
+        res.message = `${res.message ?? "Completed."} Navigated to ${res.url} (${res.title || "loaded"}). If this completes the user's open/navigate request, stop calling tools and confirm in one short sentence without summarizing page sections unless asked.`;
       } else if (res.url === url && res.message?.startsWith("Clicked")) {
         res.message += " (URL unchanged; inspect updated elements for any opened menu or modal)";
       }

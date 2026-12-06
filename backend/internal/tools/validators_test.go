@@ -47,6 +47,9 @@ func TestValidateElementRefAndScroll(t *testing.T) {
 	if got, err := tools.ValidateElementRef("e12"); err != nil || got != "e12" {
 		t.Fatalf("expected e12 valid, got %q, %v", got, err)
 	}
+	if got, err := tools.ValidateElementRef("[e13]"); err != nil || got != "e13" {
+		t.Fatalf("expected [e13] normalized to e13, got %q, %v", got, err)
+	}
 	if _, err := tools.ValidateElementRef("document.body"); err == nil {
 		t.Fatalf("expected invalid element_ref to fail")
 	}

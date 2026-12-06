@@ -18,6 +18,7 @@ export type EventType =
   | "browser.scroll_to_text"
   | "browser.list_tabs"
   | "browser.switch_tab"
+  | "browser.new_tab"
   | "browser.go_back"
   | "browser.result"
   | "tool.confirm_request"
@@ -48,6 +49,7 @@ export interface AssistantStatusPayload {
 export interface AssistantMessagePayload {
   text: string;
   final: boolean;
+  replace?: boolean;
 }
 
 export interface BrowserNavigatePayload {
@@ -65,6 +67,10 @@ export interface BrowserClickPayload {
 
 export interface BrowserTextTargetPayload {
   text: string;
+}
+
+export interface BrowserGetPageContentPayload {
+  offset?: number;
 }
 
 export interface BrowserTypePayload {
@@ -92,6 +98,14 @@ export interface PageElement {
   value?: string;
 }
 
+export interface PageCard {
+  index: number;
+  ref: string;
+  title: string;
+  meta?: string;
+  href?: string;
+}
+
 export interface TabInfo {
   tab_id: number;
   title: string;
@@ -106,8 +120,13 @@ export interface BrowserResultPayload {
   tab_id?: number;
   content?: string;
   selected_text?: string;
+  headings?: string[];
+  cards?: PageCard[];
   elements?: PageElement[];
   tabs?: TabInfo[];
+  total_length?: number;
+  offset?: number;
+  has_more?: boolean;
   message?: string;
   error?: string;
 }

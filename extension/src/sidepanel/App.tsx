@@ -48,6 +48,7 @@ export function App() {
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const initializedSettingsRef = useRef(false);
+  const suppressedRequestIdsRef = useRef<Set<string>>(new Set());
   const logoUrl = chrome.runtime.getURL("logo.png");
 
   useEffect(() => {
@@ -81,6 +82,9 @@ export function App() {
 
     if (msg.type === "backend_event") {
       const env = msg.envelope;
+      if (env.request_id && suppressedRequestIdsRef.current.has(env.request_id)) {
+        return;
+      }
       if (env.type === "assistant.status") {
         const payload = env.payload as AssistantStatusPayload;
         setStatusText(payload.message || payload.state);
@@ -96,13 +100,20 @@ export function App() {
         const payload = env.payload as AssistantMessagePayload;
         const reqId = env.request_id || "msg";
         setMessages((prev) => {
-          const lastIdx = prev.length - 1;
-          const last = lastIdx >= 0 ? prev[lastIdx] : null;
-          if (last && last.role === "assistant" && last.requestId === reqId && last.streaming) {
+          let matchIdx = -1;
+          for (let i = prev.length - 1; i >= 0; i--) {
+            if (prev[i].role === "assistant" && prev[i].requestId === reqId) {
+              matchIdx = i;
+              break;
+            }
+          }
+          if (matchIdx >= 0 && (prev[matchIdx].streaming || payload.replace)) {
             const updated = [...prev];
-            updated[lastIdx] = {
-              ...last,
-              text: last.text + payload.text,
+            updated[matchIdx] = {
+              ...prev[matchIdx],
+              text: payload.replace
+                ? payload.text
+                : prev[matchIdx].text + payload.text,
               streaming: !payload.final,
             };
             return updated;
@@ -212,9 +223,18 @@ export function App() {
     const text = rawText.trim();
     if (!text) return;
 
+    if (activeRequestId) {
+      suppressedRequestIdsRef.current.add(activeRequestId);
+      void sendToBackground({
+        type: "cancel_request",
+        targetRequestId: activeRequestId,
+      });
+      setPendingConfirm(null);
+    }
+
     const requestId = `req_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     setMessages((prev) => [
-      ...prev,
+      ...prev.map((m) => (m.streaming ? { ...m, streaming: false } : m)),
       { id: `${requestId}_user`, role: "user", text },
     ]);
     setActiveRequestId(requestId);

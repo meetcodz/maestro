@@ -95,9 +95,9 @@ func ValidateSearchQuery(raw string) (string, error) {
 	return trimmed, nil
 }
 
-// ValidateElementRef checks that an element reference matches "e<number>".
+// ValidateElementRef checks that an element reference matches "e<number>" (accepting "[e<number>]").
 func ValidateElementRef(raw string) (string, error) {
-	trimmed := strings.TrimSpace(raw)
+	trimmed := strings.Trim(strings.TrimSpace(raw), "[]")
 	if !elementRefPattern.MatchString(trimmed) {
 		return "", fmt.Errorf("invalid element_ref %q; call get_page_content first to get valid refs like e1", raw)
 	}

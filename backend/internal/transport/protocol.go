@@ -33,6 +33,7 @@ const (
 	TypeBrowserScrollToText   = "browser.scroll_to_text"
 	TypeBrowserListTabs       = "browser.list_tabs"
 	TypeBrowserSwitchTab      = "browser.switch_tab"
+	TypeBrowserNewTab         = "browser.new_tab"
 	TypeBrowserGoBack         = "browser.go_back"
 	TypeBrowserResult         = "browser.result"
 	TypeToolConfirmRequest    = "tool.confirm_request"
@@ -114,8 +115,9 @@ type AssistantStatusPayload struct {
 }
 
 type AssistantMessagePayload struct {
-	Text  string `json:"text"`
-	Final bool   `json:"final"`
+	Text    string `json:"text"`
+	Final   bool   `json:"final"`
+	Replace bool   `json:"replace,omitempty"`
 }
 
 type BrowserNavigatePayload struct {
@@ -133,6 +135,10 @@ type BrowserClickPayload struct {
 
 type BrowserTextTargetPayload struct {
 	Text string `json:"text"`
+}
+
+type BrowserGetPageContentPayload struct {
+	Offset int `json:"offset,omitempty"`
 }
 
 type BrowserTypePayload struct {
@@ -160,6 +166,14 @@ type PageElement struct {
 	Value  string `json:"value,omitempty"`
 }
 
+type PageCard struct {
+	Index int    `json:"index"`
+	Ref   string `json:"ref"`
+	Title string `json:"title"`
+	Meta  string `json:"meta,omitempty"`
+	Href  string `json:"href,omitempty"`
+}
+
 type TabInfo struct {
 	TabID  int    `json:"tab_id"`
 	Title  string `json:"title"`
@@ -174,8 +188,13 @@ type BrowserResultPayload struct {
 	TabID        int           `json:"tab_id,omitempty"`
 	Content      string        `json:"content,omitempty"`
 	SelectedText string        `json:"selected_text,omitempty"`
+	Headings     []string      `json:"headings,omitempty"`
+	Cards        []PageCard    `json:"cards,omitempty"`
 	Elements     []PageElement `json:"elements,omitempty"`
 	Tabs         []TabInfo     `json:"tabs,omitempty"`
+	TotalLength  int           `json:"total_length,omitempty"`
+	Offset       int           `json:"offset,omitempty"`
+	HasMore      bool          `json:"has_more,omitempty"`
 	Message      string        `json:"message,omitempty"`
 	Error        string        `json:"error,omitempty"`
 }
