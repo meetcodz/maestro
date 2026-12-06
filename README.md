@@ -1,6 +1,12 @@
-# Maestro — Browser Copilot
+<p align="center">
+  <img src="assets/logo-badge.png" alt="Maestro Logo" width="110" />
+</p>
 
-A local-first AI browser assistant that lets you control Chrome, inspect and navigate webpages, and chat using a local LLM—backed by a Go orchestration service and a Chrome Manifest V3 extension.
+<h1 align="center">Maestro — Browser Copilot</h1>
+
+<p align="center">
+  A local-first AI browser assistant that lets you control Chrome, inspect and navigate webpages, and chat using a local LLM—backed by a Go orchestration service and a Chrome Manifest V3 extension.
+</p>
 
 ---
 
@@ -60,6 +66,9 @@ A local-first AI browser assistant that lets you control Chrome, inspect and nav
 
 ```text
 .
+├── assets/
+│   ├── logo.png                    # Transparent brand mark
+│   └── logo-badge.png              # Rounded dark badge logo
 ├── backend/
 │   ├── cmd/server/main.go          # Server entrypoint & wiring
 │   └── internal/
@@ -75,6 +84,9 @@ A local-first AI browser assistant that lets you control Chrome, inspect and nav
 │       └── transport/              # Chi router, WebSocket server & auth
 ├── extension/
 │   ├── manifest.json               # Chrome Manifest V3 manifest
+│   ├── public/
+│   │   ├── logo.png                # Side panel header mark
+│   │   └── icons/                  # Toolbar & Chrome extension icons
 │   └── src/
 │       ├── audio/                  # Placeholder for Milestone 4
 │       ├── background/             # Service worker & WebSocket client

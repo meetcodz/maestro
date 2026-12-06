@@ -49,6 +49,20 @@ body,
   gap: 8px;
 }
 
+.header-logo {
+  height: 18px;
+  width: auto;
+  display: block;
+}
+
+.empty-logo {
+  height: 44px;
+  width: auto;
+  margin: 0 auto 10px;
+  display: block;
+  opacity: 0.95;
+}
+
 .title {
   margin: 0;
   font-size: 14px;

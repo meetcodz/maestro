@@ -1,10 +1,15 @@
 {
   "manifest_version": 3,
-  "name": "Browser Copilot",
+  "name": "Maestro",
   "version": "0.1.0",
   "description": "Local-first AI browser assistant backed by a local Go service.",
   "permissions": ["sidePanel", "tabs", "storage", "scripting"],
   "host_permissions": ["http://*/*", "https://*/*"],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
   "background": {
     "service_worker": "background.js",
     "type": "module"
@@ -13,6 +18,11 @@
     "default_path": "src/sidepanel/index.html"
   },
   "action": {
-    "default_title": "Open Browser Copilot"
+    "default_title": "Open Maestro",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
   }
 }

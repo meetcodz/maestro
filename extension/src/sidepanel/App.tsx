@@ -260,12 +260,15 @@ export function App() {
         : "Ollama offline"
     : null;
 
+  const logoUrl = chrome.runtime.getURL("logo.png");
+
   return (
     <div className="app">
       <header className="header">
         <div className="header-left">
+          <img src={logoUrl} alt="Maestro" className="header-logo" />
+          <h1 className="title">Maestro</h1>
           <span className={`status-dot ${connState}`} title={stateLabel[connState]} />
-          <h1 className="title">Browser Copilot</h1>
         </div>
         <div className="header-actions">
           {connState !== "connected" && (
@@ -325,8 +328,9 @@ export function App() {
       <main className="messages">
         {messages.length === 0 ? (
           <div className="empty-state">
+            <img src={logoUrl} alt="Maestro" className="empty-logo" />
             <div>
-              <strong>Browser Copilot — Local AI</strong>
+              <strong>Maestro — Local AI</strong>
             </div>
             <div>
               Use fast commands or ask in natural language (powered by local Ollama).
