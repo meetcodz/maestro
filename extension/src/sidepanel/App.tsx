@@ -23,6 +23,8 @@ interface PendingConfirmation extends ToolConfirmRequestPayload {
   requestId?: string;
 }
 
+const ONBOARDING_STORAGE_KEY = "maestro_onboarded";
+
 const SAMPLE_COMMANDS = [
   "summarize this page",
   "explain what I selected",
@@ -31,6 +33,7 @@ const SAMPLE_COMMANDS = [
 ];
 
 export function App() {
+  const [view, setView] = useState<"welcome" | "main">("welcome");
   const [connState, setConnState] = useState<ConnectionState>("disconnected");
   const [connError, setConnError] = useState<string | undefined>();
   const [llmStatus, setLlmStatus] = useState<LLMHealthStatus | null>(null);
@@ -45,6 +48,15 @@ export function App() {
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const initializedSettingsRef = useRef(false);
+  const logoUrl = chrome.runtime.getURL("logo.png");
+
+  useEffect(() => {
+    void chrome.storage.local.get(ONBOARDING_STORAGE_KEY).then((res) => {
+      if (res[ONBOARDING_STORAGE_KEY] === true) {
+        setView("main");
+      }
+    });
+  }, []);
 
   function applyBackgroundMessage(
     msg: BackgroundToPortMessage,
@@ -188,6 +200,14 @@ export function App() {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, pendingConfirm]);
 
+  function enterWorkspace(openSettings = false) {
+    void chrome.storage.local.set({ [ONBOARDING_STORAGE_KEY]: true });
+    if (openSettings) {
+      setShowSettings(true);
+    }
+    setView("main");
+  }
+
   function submitCommand(rawText: string) {
     const text = rawText.trim();
     if (!text) return;
@@ -260,15 +280,114 @@ export function App() {
         : "Ollama offline"
     : null;
 
-  const logoUrl = chrome.runtime.getURL("logo.png");
+  if (view === "welcome") {
+    return (
+      <div className="app welcome-shell">
+        <div className="welcome-content">
+          <div className="welcome-hero">
+            <div className="welcome-logo-wrap">
+              <img src={logoUrl} alt="Maestro" className="welcome-logo" />
+            </div>
+            <span className="welcome-badge">Local-First Browser Assistant</span>
+            <h1 className="welcome-title">Meet Maestro</h1>
+            <p className="welcome-subtitle">
+              Control Chrome, summarize webpages, and run multi-step browser tasks
+              using your local Ollama model—fast, private, and under your control.
+            </p>
+          </div>
+
+          <div className="feature-list">
+            <div className="feature-card">
+              <div className="feature-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                  <path d="M12 2L19 21l-7-4-7 4 7-19z" strokeLinejoin="round" />
+                </svg>
+              </div>
+              <div>
+                <div className="feature-title">Browser Control</div>
+                <div className="feature-desc">
+                  Open sites, switch tabs, search inside apps, and click or type
+                  on active pages through validated tools.
+                </div>
+              </div>
+            </div>
+
+            <div className="feature-card">
+              <div className="feature-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                  <rect x="4" y="4" width="16" height="16" rx="3" />
+                  <path d="M8 9h8M8 13h8M8 17h5" strokeLinecap="round" />
+                </svg>
+              </div>
+              <div>
+                <div className="feature-title">Webpage Intelligence</div>
+                <div className="feature-desc">
+                  Summarize articles, explain highlighted text, and ask follow-up
+                  questions grounded in the page you are viewing.
+                </div>
+              </div>
+            </div>
+
+            <div className="feature-card">
+              <div className="feature-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                  <path d="M12 3l7 3v6c0 4.5-3 7.8-7 9-4-1.2-7-4.5-7-9V6l7-3z" />
+                  <path d="M9.5 12l1.8 1.8L15 10" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </div>
+              <div>
+                <div className="feature-title">Local &amp; Safe by Default</div>
+                <div className="feature-desc">
+                  Runs over a loopback Go backend (`127.0.0.1`) with token auth,
+                  untrusted-page isolation, and zero cloud inference.
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="welcome-status-pill">
+            <span className={`status-dot ${connState}`} />
+            <span>
+              Backend: {stateLabel[connState]}
+              {llmSummary ? ` • ${llmSummary}` : ""}
+            </span>
+          </div>
+        </div>
+
+        <div className="welcome-footer">
+          <button
+            type="button"
+            className="btn-primary btn-welcome"
+            onClick={() => enterWorkspace(false)}
+          >
+            Open Workspace
+          </button>
+          {!authToken && (
+            <button
+              type="button"
+              className="btn-link"
+              onClick={() => enterWorkspace(true)}
+            >
+              Configure backend token first
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="app">
       <header className="header">
         <div className="header-left">
           <img src={logoUrl} alt="Maestro" className="header-logo" />
-          <h1 className="title">Maestro</h1>
-          <span className={`status-dot ${connState}`} title={stateLabel[connState]} />
+          <div className="brand-stack">
+            <h1 className="title">Maestro</h1>
+            <span className="status-inline">
+              <span className={`status-dot ${connState}`} title={stateLabel[connState]} />
+              <span>{stateLabel[connState]}</span>
+            </span>
+          </div>
         </div>
         <div className="header-actions">
           {connState !== "connected" && (
@@ -280,9 +399,27 @@ export function App() {
               Reconnect
             </button>
           )}
+          {messages.length > 0 && (
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => setMessages([])}
+              title="Clear chat view"
+            >
+              Clear
+            </button>
+          )}
           <button
             type="button"
             className="btn-secondary"
+            onClick={() => setView("welcome")}
+            title="About Maestro"
+          >
+            About
+          </button>
+          <button
+            type="button"
+            className={`btn-secondary ${showSettings ? "active" : ""}`}
             onClick={() => setShowSettings((prev) => !prev)}
           >
             {showSettings ? "Close" : "Settings"}
@@ -315,7 +452,7 @@ export function App() {
             Start the Go server and paste the token generated in{" "}
             <code>backend/.copilot-token</code>.
           </p>
-          <button type="submit" className="btn-primary" style={{ padding: "7px 12px" }}>
+          <button type="submit" className="btn-primary btn-save">
             Save &amp; Connect
           </button>
         </form>
@@ -329,11 +466,9 @@ export function App() {
         {messages.length === 0 ? (
           <div className="empty-state">
             <img src={logoUrl} alt="Maestro" className="empty-logo" />
-            <div>
-              <strong>Maestro — Local AI</strong>
-            </div>
-            <div>
-              Use fast commands or ask in natural language (powered by local Ollama).
+            <div className="empty-heading">Ready to help</div>
+            <div className="empty-sub">
+              Ask about the current page, run a multi-step action, or pick a prompt:
             </div>
             <div className="chips">
               {SAMPLE_COMMANDS.map((cmd) => (
@@ -351,8 +486,13 @@ export function App() {
           </div>
         ) : (
           messages.map((m) => (
-            <div key={m.id} className={`msg ${m.role}`}>
-              {m.text || (m.streaming ? "..." : "")}
+            <div key={m.id} className={`msg-row ${m.role}`}>
+              <div className="msg-label">
+                {m.role === "user" ? "You" : m.role === "error" ? "Error" : "Maestro"}
+              </div>
+              <div className={`msg ${m.role}`}>
+                {m.text || (m.streaming ? "Thinking..." : "")}
+              </div>
             </div>
           ))
         )}
@@ -369,8 +509,7 @@ export function App() {
             <div className="confirm-actions">
               <button
                 type="button"
-                className="btn-primary"
-                style={{ padding: "6px 12px" }}
+                className="btn-primary btn-confirm"
                 onClick={() => handleConfirmDecision(true)}
               >
                 Approve
@@ -390,12 +529,15 @@ export function App() {
       </main>
 
       <div className="status-bar">
-        <span>
-          {stateLabel[connState]} • {statusText}
-          {llmSummary ? ` • ${llmSummary}` : ""}
+        <span className="status-text">
+          {activeRequestId && <span className="pulse-dot" />}
+          <span>
+            {statusText}
+            {llmSummary ? ` • ${llmSummary}` : ""}
+          </span>
         </span>
         {activeRequestId && (
-          <button type="button" className="btn-secondary" onClick={handleCancel}>
+          <button type="button" className="btn-secondary btn-cancel" onClick={handleCancel}>
             Cancel
           </button>
         )}
@@ -406,7 +548,7 @@ export function App() {
           type="text"
           placeholder={
             connState === "connected"
-              ? "Ask anything or type a command..."
+              ? "Ask Maestro anything or command Chrome..."
               : "Connect to backend first..."
           }
           value={input}
@@ -415,7 +557,7 @@ export function App() {
         />
         <button
           type="submit"
-          className="btn-primary"
+          className="btn-primary btn-send"
           disabled={connState !== "connected" || !input.trim()}
         >
           Send
