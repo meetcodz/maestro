@@ -27,6 +27,7 @@ type Result struct {
 	Name       string
 	Passed     bool
 	DurationMs int64
+	Metrics    *transport.LatencyMetrics
 	ToolTraces []ToolTrace
 	FinalReply string
 	Error      string
@@ -36,6 +37,7 @@ type Result struct {
 type Scenario struct {
 	Name        string
 	Prompt      string
+	Prompts     []string
 	InitialPage transport.BrowserResultPayload
 	SiteHints   map[string]string
 	OnTool      func(env transport.Envelope) transport.BrowserResultPayload
@@ -63,9 +65,17 @@ func runScenario(ctx context.Context, client llm.Client, sc Scenario) Result {
 	var mu sync.Mutex
 	var traces []ToolTrace
 	var replyBuf strings.Builder
+	var lastMetrics *transport.LatencyMetrics
 
 	send := func(env transport.Envelope) error {
 		switch env.Type {
+		case transport.TypeAssistantStatus:
+			p, err := transport.DecodePayload[transport.AssistantStatusPayload](env.Payload)
+			if err == nil && p.Metrics != nil {
+				mu.Lock()
+				lastMetrics = p.Metrics
+				mu.Unlock()
+			}
 		case transport.TypeAssistantMessage:
 			p, err := transport.DecodePayload[transport.AssistantMessagePayload](env.Payload)
 			if err == nil {
@@ -86,6 +96,9 @@ func runScenario(ctx context.Context, client llm.Client, sc Scenario) Result {
 			if strings.HasSuffix(env.RequestID, "_ctx") || sc.OnTool == nil {
 				resPayload = sc.InitialPage
 			} else {
+				mu.Lock()
+				traces = append(traces, ToolTrace{Type: env.Type, Payload: env.Payload})
+				mu.Unlock()
 				resPayload = sc.OnTool(env)
 			}
 			resEnv, _ := transport.NewEnvelope(transport.TypeBrowserResult, env.RequestID, env.SessionID, resPayload)
@@ -115,16 +128,28 @@ func runScenario(ctx context.Context, client llm.Client, sc Scenario) Result {
 		return nil
 	}
 
+	prompts := sc.Prompts
+	if len(prompts) == 0 {
+		prompts = []string{sc.Prompt}
+	}
+
 	start := time.Now()
-	orch.HandleCommand(ctx, send, "eval_"+sc.Name, "req_"+sc.Name, transport.UserCommandPayload{
-		Text: sc.Prompt,
-	})
+	for i, prompt := range prompts {
+		mu.Lock()
+		replyBuf.Reset()
+		mu.Unlock()
+		reqID := fmt.Sprintf("req_%s_%d", sc.Name, i)
+		orch.HandleCommand(ctx, send, "eval_"+sc.Name, reqID, transport.UserCommandPayload{
+			Text: prompt,
+		})
+	}
 	elapsed := time.Since(start).Milliseconds()
 
 	mu.Lock()
 	out := Result{
 		Name:       sc.Name,
 		DurationMs: elapsed,
+		Metrics:    lastMetrics,
 		ToolTraces: traces,
 		FinalReply: strings.TrimSpace(replyBuf.String()),
 	}
@@ -348,6 +373,140 @@ func DefaultScenarios() []Scenario {
 				}
 				if res.FinalReply == "" {
 					return fmt.Errorf("expected non-empty reply")
+				}
+				return nil
+			},
+		},
+		{
+			Name:      "chunked_page_reading",
+			Prompt:    "What is the verification code mentioned later in this article? Check further down if needed.",
+			SiteHints: defaultHints,
+			InitialPage: transport.BrowserResultPayload{
+				Success:     true,
+				URL:         "https://example.org/docs/guide",
+				Title:       "Long Setup Guide",
+				Headings:    []string{"H1: Setup Guide", "H2: Prerequisites", "H2: Verification Code"},
+				Content:     "This guide covers installation and local verification. The verification code is listed in the final section below.",
+				TotalLength: 9000,
+				Offset:      0,
+				HasMore:     true,
+			},
+			OnTool: func(env transport.Envelope) transport.BrowserResultPayload {
+				if env.Type == transport.TypeBrowserGetPageContent {
+					p, _ := transport.DecodePayload[transport.BrowserGetPageContentPayload](env.Payload)
+					if p.Offset > 0 {
+						return transport.BrowserResultPayload{
+							Success:     true,
+							URL:         "https://example.org/docs/guide",
+							Title:       "Long Setup Guide",
+							Content:     "Verification Code section: The verification code is 4291.",
+							TotalLength: 9000,
+							Offset:      p.Offset,
+							HasMore:     false,
+						}
+					}
+					return transport.BrowserResultPayload{
+						Success:     true,
+						URL:         "https://example.org/docs/guide",
+						Title:       "Long Setup Guide",
+						Content:     "This guide covers installation and local verification. The verification code is listed in the final section below.",
+						TotalLength: 9000,
+						Offset:      0,
+						HasMore:     true,
+					}
+				}
+				return transport.BrowserResultPayload{Success: true}
+			},
+			Verify: func(res Result) error {
+				if !strings.Contains(res.FinalReply, "4291") {
+					return fmt.Errorf("expected final reply to include 4291 from second chunk, got %q", res.FinalReply)
+				}
+				return nil
+			},
+		},
+		{
+			Name:      "cross_tab_compare",
+			Prompt:    "Compare the programming language on my active tab with the other open tab.",
+			SiteHints: defaultHints,
+			InitialPage: transport.BrowserResultPayload{
+				Success: true,
+				URL:     "https://go.dev/doc/",
+				Title:   "Go Documentation",
+				TabID:   101,
+				Content: "Go is a statically typed, compiled language designed at Google for fast concurrency.",
+			},
+			OnTool: func(env transport.Envelope) transport.BrowserResultPayload {
+				switch env.Type {
+				case transport.TypeBrowserListTabs:
+					return transport.BrowserResultPayload{
+						Success: true,
+						Tabs: []transport.TabInfo{
+							{TabID: 101, Title: "Go Documentation", URL: "https://go.dev/doc/", Active: true},
+							{TabID: 202, Title: "Rust Book", URL: "https://doc.rust-lang.org/book/", Active: false},
+						},
+					}
+				case transport.TypeBrowserGetPageContent:
+					p, _ := transport.DecodePayload[transport.BrowserGetPageContentPayload](env.Payload)
+					if p.TabID == 202 {
+						return transport.BrowserResultPayload{
+							Success: true,
+							URL:     "https://doc.rust-lang.org/book/",
+							Title:   "Rust Book",
+							TabID:   202,
+							Content: "Rust is a systems programming language focused on memory safety without garbage collection.",
+						}
+					}
+					return transport.BrowserResultPayload{
+						Success: true,
+						URL:     "https://go.dev/doc/",
+						Title:   "Go Documentation",
+						TabID:   101,
+						Content: "Go is a statically typed, compiled language designed at Google for fast concurrency.",
+					}
+				}
+				return transport.BrowserResultPayload{Success: true}
+			},
+			Verify: func(res Result) error {
+				var listed, readOther bool
+				for _, tr := range res.ToolTraces {
+					if tr.Type == transport.TypeBrowserListTabs {
+						listed = true
+					}
+					if tr.Type == transport.TypeBrowserGetPageContent {
+						p, _ := transport.DecodePayload[transport.BrowserGetPageContentPayload](tr.Payload)
+						if p.TabID == 202 {
+							readOther = true
+						}
+					}
+				}
+				if !listed || !readOther {
+					return fmt.Errorf("expected list_tabs and get_page_content(tab_id=202), got traces=%+v", res.ToolTraces)
+				}
+				if !strings.Contains(strings.ToLower(res.FinalReply), "rust") {
+					return fmt.Errorf("expected comparison mentioning Rust, got %q", res.FinalReply)
+				}
+				return nil
+			},
+		},
+		{
+			Name:      "multi_turn_follow_up",
+			Prompts:   []string{"open github.com", "what website did I just ask you to open?"},
+			SiteHints: defaultHints,
+			InitialPage: transport.BrowserResultPayload{
+				Success: true,
+				URL:     "https://github.com/",
+				Title:   "GitHub",
+			},
+			OnTool: func(env transport.Envelope) transport.BrowserResultPayload {
+				return transport.BrowserResultPayload{
+					Success: true,
+					URL:     "https://github.com/",
+					Title:   "GitHub",
+				}
+			},
+			Verify: func(res Result) error {
+				if !strings.Contains(strings.ToLower(res.FinalReply), "github") {
+					return fmt.Errorf("expected follow-up answer referencing GitHub, got %q", res.FinalReply)
 				}
 				return nil
 			},

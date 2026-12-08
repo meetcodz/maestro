@@ -108,6 +108,9 @@ export function App() {
             }
           }
           if (matchIdx >= 0 && (prev[matchIdx].streaming || payload.replace)) {
+            if (payload.replace && !payload.text && !payload.final) {
+              return prev.filter((_, idx) => idx !== matchIdx);
+            }
             const updated = [...prev];
             updated[matchIdx] = {
               ...prev[matchIdx],
@@ -423,7 +426,12 @@ export function App() {
             <button
               type="button"
               className="btn-secondary"
-              onClick={() => setMessages([])}
+              onClick={() => {
+                setMessages([]);
+                setActiveRequestId(null);
+                setPendingConfirm(null);
+                void sendToBackground({ type: "reconnect" });
+              }}
               title="Clear chat view"
             >
               Clear

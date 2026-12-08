@@ -81,9 +81,10 @@ CREATE TABLE IF NOT EXISTS site_hints (
 	}
 
 	defaults := map[string]string{
-		"github.com":      "Profile is under the [account/profile menu] button -> Profile. Active/authored pull requests are at /pulls. Quick search is triggered by clicking the search dialog button, then typing in the [overlay] input.",
+		"github.com":      "Profile is under the [account/profile menu] button -> immediately click 'Profile' in [overlay]. To find a specific user repository, open Repositories (?tab=repositories) and use find_elements(repo) or type into 'Find a repository...'—never click an unrelated repo. Quick search: click search dialog button, then type in [overlay] input.",
 		"www.youtube.com": "Type search queries into the [typeable] search box with press_enter: true. To play a video, click the primary title link in Result Cards (never Action menu).",
 		"www.google.com":  "On Google Maps (/maps), type place/nearby queries into the [typeable] search input with press_enter: true, then read Result Cards or Page text before answering.",
+		"mail.google.com": "Draft Email Skill: (1) Click 'Compose' if Compose is not open. (2) ONLY fill fields the user specified or asked to write—NEVER invent placeholder emails like recipient@example.com; if no recipient/content was given, open Compose and ask briefly. (3) Always check the LATEST [overlay] elements for exact [typeable] refs ('To recipients' with press_enter=true, 'Subject', and 'Message Body')—never reuse stale refs. Type plain text in Message Body (no markdown fences or 'Subject:' prefix). (4) Never click Send unless explicitly asked.",
 	}
 	for domain, hint := range defaults {
 		_, _ = db.Exec(`INSERT OR IGNORE INTO site_hints (domain, hint) VALUES (?, ?)`, domain, hint)

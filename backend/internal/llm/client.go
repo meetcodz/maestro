@@ -44,6 +44,7 @@ type ToolCall struct {
 type Message struct {
 	Role       string     `json:"role"`
 	Content    string     `json:"content"`
+	Images     []string   `json:"images,omitempty"`
 	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string     `json:"tool_call_id,omitempty"`
 	ToolName   string     `json:"tool_name,omitempty"`
@@ -61,9 +62,18 @@ type ChatDelta struct {
 	Content string
 }
 
+// StreamMetrics captures timing and token counts for a single LLM call.
+type StreamMetrics struct {
+	TTFTMs          int64 `json:"ttft_ms"`
+	TotalMs         int64 `json:"total_ms"`
+	PromptEvalCount int   `json:"prompt_eval_count,omitempty"`
+	EvalCount       int   `json:"eval_count,omitempty"`
+}
+
 // ChatResponse is the final assembled response after streaming completes.
 type ChatResponse struct {
 	Message Message
+	Metrics StreamMetrics
 }
 
 // Client defines the local LLM interface.

@@ -110,8 +110,13 @@ func (m *Manager) BuildMessages(ctx context.Context, sessionID, systemPrompt str
 		out = append(out, llm.Message{Role: "system", Content: systemPrompt})
 	}
 	for i, msg := range history {
-		if msg.Role == "tool" && i < lastUserIdx {
-			msg.Content = compactHistoricalToolResult(msg.ToolName, msg.Content)
+		if i < lastUserIdx {
+			if msg.Role == "user" && strings.HasPrefix(msg.Content, "System check:") {
+				continue
+			}
+			if msg.Role == "tool" {
+				msg.Content = compactHistoricalToolResult(msg.ToolName, msg.Content)
+			}
 		}
 		out = append(out, msg)
 	}

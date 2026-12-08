@@ -163,24 +163,26 @@ The LLM never generates or executes arbitrary JavaScript—every browser action 
 | `navigate(url, new_tab?)` | Navigate to a validated `http`/`https` URL |
 | `search(query)` | Open a Google search in a new tab |
 | `get_current_tab()` | Read active tab URL, title, and tab ID |
-| `get_page_content()` | Extract readable text, selection, and indexed elements |
+| `get_page_content(offset?, tab_id?)` | Extract readable text (chunked), headings, result cards, selection, and elements from the active tab or another `tab_id` |
 | `click(element_ref)` | Click an indexed element (e.g., `e4`) |
 | `click_text(text)` | Find and click a visible link, button, or menu item by label |
 | `type(element_ref, text, press_enter?)` | Type into a `[typeable]` input/textarea |
 | `scroll(direction)` | Scroll `up`, `down`, `top`, or `bottom` |
 | `scroll_to_text(text)` | Scroll matching text into the viewport |
 | `list_tabs()` / `switch_tab(tab_id)` | Inspect and switch between open tabs |
-| `go_back()` | Navigate back in the active tab's history |
+| `new_tab()` / `go_back()` | Open a blank new tab or navigate back in history |
+| `save_site_hint(domain, hint)` | Save reusable domain navigation tips in SQLite |
 
 ---
 
 ## Testing
 
-Run backend unit tests:
+Run backend unit tests and live Ollama eval suite:
 
 ```powershell
 cd backend
 go test -v ./...
+go run ./cmd/eval -model qwen2.5:7b
 ```
 
 Run extension unit tests and typecheck/build:

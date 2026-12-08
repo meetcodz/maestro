@@ -10,8 +10,8 @@ const (
 	// ProtocolVersion is the current WebSocket JSON envelope version.
 	ProtocolVersion = 1
 
-	// MaxMessageBytes caps inbound WebSocket payload sizes (256 KiB to carry extracted page text).
-	MaxMessageBytes = 256 * 1024
+	// MaxMessageBytes caps inbound WebSocket payload sizes (2 MiB to carry compressed JPEG screenshots).
+	MaxMessageBytes = 2 * 1024 * 1024
 )
 
 // WebSocket event types.
@@ -31,10 +31,14 @@ const (
 	TypeBrowserType           = "browser.type"
 	TypeBrowserScroll         = "browser.scroll"
 	TypeBrowserScrollToText   = "browser.scroll_to_text"
+	TypeBrowserFindElements   = "browser.find_elements"
+	TypeBrowserPressKey       = "browser.press_key"
 	TypeBrowserListTabs       = "browser.list_tabs"
 	TypeBrowserSwitchTab      = "browser.switch_tab"
 	TypeBrowserNewTab         = "browser.new_tab"
+	TypeBrowserCloseTab       = "browser.close_tab"
 	TypeBrowserGoBack         = "browser.go_back"
+	TypeBrowserInspectScreen  = "browser.inspect_screen"
 	TypeBrowserResult         = "browser.result"
 	TypeToolConfirmRequest    = "tool.confirm_request"
 	TypeToolConfirmResponse   = "tool.confirm_response"
@@ -109,9 +113,18 @@ type UserCommandPayload struct {
 	InputMode string `json:"input_mode,omitempty"`
 }
 
+type LatencyMetrics struct {
+	IntentMs   int64 `json:"intent_ms"`
+	SnapshotMs int64 `json:"snapshot_ms,omitempty"`
+	LLMTTFTMs  int64 `json:"llm_ttft_ms,omitempty"`
+	ToolMs     int64 `json:"tool_ms,omitempty"`
+	E2EMs      int64 `json:"e2e_ms"`
+}
+
 type AssistantStatusPayload struct {
-	State   string `json:"state"`
-	Message string `json:"message,omitempty"`
+	State   string          `json:"state"`
+	Message string          `json:"message,omitempty"`
+	Metrics *LatencyMetrics `json:"metrics,omitempty"`
 }
 
 type AssistantMessagePayload struct {
@@ -139,12 +152,22 @@ type BrowserTextTargetPayload struct {
 
 type BrowserGetPageContentPayload struct {
 	Offset int `json:"offset,omitempty"`
+	TabID  int `json:"tab_id,omitempty"`
+}
+
+type BrowserInspectScreenPayload struct {
+	Annotate bool `json:"annotate,omitempty"`
 }
 
 type BrowserTypePayload struct {
-	ElementRef string `json:"element_ref"`
+	ElementRef string `json:"element_ref,omitempty"`
+	Target     string `json:"target,omitempty"`
 	Text       string `json:"text"`
 	PressEnter bool   `json:"press_enter,omitempty"`
+}
+
+type BrowserPressKeyPayload struct {
+	Key string `json:"key"`
 }
 
 type BrowserScrollPayload struct {
@@ -153,6 +176,10 @@ type BrowserScrollPayload struct {
 
 type BrowserSwitchTabPayload struct {
 	TabID int `json:"tab_id"`
+}
+
+type BrowserCloseTabPayload struct {
+	TabID int `json:"tab_id,omitempty"`
 }
 
 type PageElement struct {
@@ -195,6 +222,8 @@ type BrowserResultPayload struct {
 	TotalLength  int           `json:"total_length,omitempty"`
 	Offset       int           `json:"offset,omitempty"`
 	HasMore      bool          `json:"has_more,omitempty"`
+	ImageBase64  string        `json:"image_base64,omitempty"`
+	ExpectedURL  string        `json:"expected_url,omitempty"`
 	Message      string        `json:"message,omitempty"`
 	Error        string        `json:"error,omitempty"`
 }

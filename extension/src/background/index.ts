@@ -199,10 +199,14 @@ async function connect(): Promise<void> {
       env.type === "browser.type" ||
       env.type === "browser.scroll" ||
       env.type === "browser.scroll_to_text" ||
+      env.type === "browser.find_elements" ||
+      env.type === "browser.press_key" ||
       env.type === "browser.list_tabs" ||
       env.type === "browser.switch_tab" ||
       env.type === "browser.new_tab" ||
-      env.type === "browser.go_back"
+      env.type === "browser.close_tab" ||
+      env.type === "browser.go_back" ||
+      env.type === "browser.inspect_screen"
     ) {
       const result = await executeBrowserCommand(env);
       sendEnvelope({

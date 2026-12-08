@@ -3,8 +3,8 @@
   "name": "Maestro",
   "version": "0.1.0",
   "description": "Local-first AI browser assistant backed by a local Go service.",
-  "permissions": ["sidePanel", "tabs", "storage", "scripting"],
-  "host_permissions": ["http://*/*", "https://*/*"],
+  "permissions": ["sidePanel", "tabs", "activeTab", "storage", "scripting"],
+  "host_permissions": ["<all_urls>", "http://*/*", "https://*/*"],
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",

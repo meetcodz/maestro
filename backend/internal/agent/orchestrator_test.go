@@ -589,3 +589,409 @@ func TestOrchestratorGuardsAgainstExposedElementRefs(t *testing.T) {
 		t.Fatalf("expected guard to push assistant to actually type instead of exposing [e14]")
 	}
 }
+
+func TestOrchestratorInspectScreenWithVisionClient(t *testing.T) {
+	reg := tools.NewDefaultRegistry()
+	bridge := browser.NewBridge()
+	conv := conversation.NewManager(nil, 10)
+
+	mainLLM := &fakeLLM{
+		replies: []llm.ChatResponse{
+			{
+				Message: llm.Message{
+					Role: "assistant",
+					ToolCalls: []llm.ToolCall{{
+						ID: "tc_vis",
+						Function: llm.ToolCallFunction{
+							Name:      "inspect_screen",
+							Arguments: json.RawMessage(`{"question":"What does the chart show?"}`),
+						},
+					}},
+				},
+			},
+			{
+				Message: llm.Message{
+					Role:    "assistant",
+					Content: "The chart shows revenue rising to 42.",
+				},
+			},
+		},
+	}
+
+	visionLLM := &fakeLLM{
+		replies: []llm.ChatResponse{
+			{
+				Message: llm.Message{
+					Role:    "assistant",
+					Content: "A bar chart showing revenue rising to 42.",
+				},
+			},
+		},
+	}
+
+	orch := agent.NewOrchestrator(reg, bridge, mainLLM, conv, nil).WithVisionClient(visionLLM)
+
+	var annotated bool
+	send := func(env transport.Envelope) error {
+		switch env.Type {
+		case transport.TypeBrowserGetPageContent:
+			resEnv, _ := transport.NewEnvelope(transport.TypeBrowserResult, env.RequestID, env.SessionID, transport.BrowserResultPayload{
+				Success: true,
+				URL:     "https://example.org/chart",
+				Title:   "Revenue Chart",
+			})
+			bridge.Resolve(resEnv)
+		case transport.TypeBrowserInspectScreen:
+			p, _ := transport.DecodePayload[transport.BrowserInspectScreenPayload](env.Payload)
+			annotated = p.Annotate
+			resEnv, _ := transport.NewEnvelope(transport.TypeBrowserResult, env.RequestID, env.SessionID, transport.BrowserResultPayload{
+				Success:     true,
+				URL:         "https://example.org/chart",
+				Title:       "Revenue Chart",
+				ImageBase64: "ZmFrZV9qcGVn",
+			})
+			bridge.Resolve(resEnv)
+		}
+		return nil
+	}
+
+	orch.HandleCommand(context.Background(), send, "sess_vis", "req_vis", transport.UserCommandPayload{
+		Text: "what does the chart show?",
+	})
+
+	if !annotated {
+		t.Fatalf("expected inspect_screen to default annotate=true")
+	}
+	if len(visionLLM.seen) != 1 || len(visionLLM.seen[0].Messages) < 2 || len(visionLLM.seen[0].Messages[1].Images) != 1 {
+		t.Fatalf("expected visionLLM to receive base64 image, got %+v", visionLLM.seen)
+	}
+}
+
+func TestOrchestratorRejectsUnexecutedTypedClaim(t *testing.T) {
+	reg := tools.NewDefaultRegistry()
+	bridge := browser.NewBridge()
+	conv := conversation.NewManager(nil, 10)
+
+	mockLLM := &fakeLLM{
+		replies: []llm.ChatResponse{
+			{
+				Message: llm.Message{
+					Role: "assistant",
+					ToolCalls: []llm.ToolCall{
+						{
+							ID: "tc_compose",
+							Function: llm.ToolCallFunction{
+								Name:      "click_text",
+								Arguments: json.RawMessage(`{"text":"Compose"}`),
+							},
+						},
+					},
+				},
+			},
+			{
+				// Lies that it typed into To without calling type.
+				Message: llm.Message{
+					Role:    "assistant",
+					Content: `Typed "alice@example.com" into the "To" field and pressed Enter.`,
+				},
+			},
+			{
+				Message: llm.Message{
+					Role: "assistant",
+					ToolCalls: []llm.ToolCall{
+						{
+							ID: "tc_type",
+							Function: llm.ToolCallFunction{
+								Name:      "type",
+								Arguments: json.RawMessage(`{"element_ref":"e3","text":"alice@example.com","press_enter":true}`),
+							},
+						},
+					},
+				},
+			},
+			{
+				Message: llm.Message{
+					Role:    "assistant",
+					Content: "Added alice@example.com to the To field.",
+				},
+			},
+		},
+	}
+
+	orch := agent.NewOrchestrator(reg, bridge, mockLLM, conv, nil)
+
+	var typedText string
+	send := func(env transport.Envelope) error {
+		switch env.Type {
+		case transport.TypeBrowserGetPageContent:
+			resEnv, _ := transport.NewEnvelope(transport.TypeBrowserResult, env.RequestID, env.SessionID, transport.BrowserResultPayload{
+				Success: true,
+				URL:     "https://mail.google.com/mail/u/0/#inbox",
+				Title:   "Inbox - Gmail",
+			})
+			bridge.Resolve(resEnv)
+		case transport.TypeBrowserClickText:
+			resEnv, _ := transport.NewEnvelope(transport.TypeBrowserResult, env.RequestID, env.SessionID, transport.BrowserResultPayload{
+				Success: true,
+				URL:     "https://mail.google.com/mail/u/0/#inbox?compose=new",
+				Title:   "Inbox - Gmail",
+				Elements: []transport.PageElement{
+					{Ref: "e3", Tag: "input", Region: "overlay", Label: "To recipients", Hints: "typeable"},
+				},
+			})
+			bridge.Resolve(resEnv)
+		case transport.TypeBrowserType:
+			p, _ := transport.DecodePayload[transport.BrowserTypePayload](env.Payload)
+			typedText = p.Text
+			resEnv, _ := transport.NewEnvelope(transport.TypeBrowserResult, env.RequestID, env.SessionID, transport.BrowserResultPayload{
+				Success: true,
+				URL:     "https://mail.google.com/mail/u/0/#inbox?compose=new",
+				Title:   "Inbox - Gmail",
+			})
+			bridge.Resolve(resEnv)
+		}
+		return nil
+	}
+
+	orch.HandleCommand(context.Background(), send, "sess_mail", "req_mail", transport.UserCommandPayload{
+		Text: "draft a new mail to alice@example.com",
+	})
+
+	if typedText != "alice@example.com" {
+		t.Fatalf("expected type tool to be enforced for alice@example.com, got %q", typedText)
+	}
+}
+
+func TestOrchestratorRejectsUnverifiedNavClaim(t *testing.T) {
+	reg := tools.NewDefaultRegistry()
+	bridge := browser.NewBridge()
+	conv := conversation.NewManager(nil, 10)
+
+	mockLLM := &fakeLLM{
+		replies: []llm.ChatResponse{
+			{
+				Message: llm.Message{
+					Role: "assistant",
+					ToolCalls: []llm.ToolCall{
+						{
+							ID: "tc_repos",
+							Function: llm.ToolCallFunction{
+								Name:      "click",
+								Arguments: json.RawMessage(`{"element_ref":"e15"}`),
+							},
+						},
+					},
+				},
+			},
+			{
+				// Lies that it navigated to ?tab=repositories even though latest URL is /meetcodz.
+				Message: llm.Message{
+					Role:    "assistant",
+					Content: "Navigated to your repositories page at https://github.com/meetcodz?tab=repositories.",
+				},
+			},
+			{
+				Message: llm.Message{
+					Role: "assistant",
+					ToolCalls: []llm.ToolCall{
+						{
+							ID: "tc_nav",
+							Function: llm.ToolCallFunction{
+								Name:      "navigate",
+								Arguments: json.RawMessage(`{"url":"https://github.com/meetcodz?tab=repositories"}`),
+							},
+						},
+					},
+				},
+			},
+			{
+				Message: llm.Message{
+					Role:    "assistant",
+					Content: "Navigated to https://github.com/meetcodz?tab=repositories.",
+				},
+			},
+		},
+	}
+
+	orch := agent.NewOrchestrator(reg, bridge, mockLLM, conv, nil)
+
+	var finalText string
+	var sawRepoNav bool
+	send := func(env transport.Envelope) error {
+		switch env.Type {
+		case transport.TypeBrowserGetPageContent:
+			resEnv, _ := transport.NewEnvelope(transport.TypeBrowserResult, env.RequestID, env.SessionID, transport.BrowserResultPayload{
+				Success: true,
+				URL:     "https://github.com/meetcodz",
+				Title:   "meetcodz",
+			})
+			bridge.Resolve(resEnv)
+		case transport.TypeBrowserClick:
+			resEnv, _ := transport.NewEnvelope(transport.TypeBrowserResult, env.RequestID, env.SessionID, transport.BrowserResultPayload{
+				Success: true,
+				URL:     "https://github.com/meetcodz",
+				Title:   "meetcodz",
+				Message: "Clicked e15 (URL unchanged).",
+			})
+			bridge.Resolve(resEnv)
+		case transport.TypeBrowserNavigate:
+			p, _ := transport.DecodePayload[transport.BrowserNavigatePayload](env.Payload)
+			sawRepoNav = strings.Contains(p.URL, "tab=repositories")
+			resEnv, _ := transport.NewEnvelope(transport.TypeBrowserResult, env.RequestID, env.SessionID, transport.BrowserResultPayload{
+				Success: true,
+				URL:     "https://github.com/meetcodz?tab=repositories",
+				Title:   "meetcodz / Repositories",
+			})
+			bridge.Resolve(resEnv)
+		case transport.TypeAssistantMessage:
+			p, _ := transport.DecodePayload[transport.AssistantMessagePayload](env.Payload)
+			if p.Final {
+				finalText = p.Text
+			}
+		}
+		return nil
+	}
+
+	orch.HandleCommand(context.Background(), send, "sess_nav", "req_nav", transport.UserCommandPayload{
+		Text: "open my repos",
+	})
+
+	if !sawRepoNav {
+		t.Fatalf("expected unverified nav claim to trigger real navigation to ?tab=repositories")
+	}
+	if !strings.Contains(finalText, "tab=repositories") {
+		t.Fatalf("expected final response after verified navigation, got %q", finalText)
+	}
+}
+
+func TestOrchestratorSemanticTypeTargetFindElementsAndCloseTab(t *testing.T) {
+	reg := tools.NewDefaultRegistry()
+	bridge := browser.NewBridge()
+	conv := conversation.NewManager(nil, 10)
+
+	mockLLM := &fakeLLM{
+		replies: []llm.ChatResponse{
+			{
+				Message: llm.Message{
+					Role: "assistant",
+					ToolCalls: []llm.ToolCall{
+						{
+							ID: "tc_find",
+							Function: llm.ToolCallFunction{
+								Name:      "find_elements",
+								Arguments: json.RawMessage(`{"text":"maestro"}`),
+							},
+						},
+					},
+				},
+			},
+			{
+				Message: llm.Message{
+					Role: "assistant",
+					ToolCalls: []llm.ToolCall{
+						{
+							ID: "tc_type",
+							Function: llm.ToolCallFunction{
+								Name:      "type",
+								Arguments: json.RawMessage(`{"target":"Find a repository","text":"maestro","press_enter":true}`),
+							},
+						},
+					},
+				},
+			},
+			{
+				Message: llm.Message{
+					Role: "assistant",
+					ToolCalls: []llm.ToolCall{
+						{
+							ID: "tc_key",
+							Function: llm.ToolCallFunction{
+								Name:      "press_key",
+								Arguments: json.RawMessage(`{"key":"Escape"}`),
+							},
+						},
+					},
+				},
+			},
+			{
+				Message: llm.Message{
+					Role: "assistant",
+					ToolCalls: []llm.ToolCall{
+						{
+							ID: "tc_close",
+							Function: llm.ToolCallFunction{
+								Name:      "close_tab",
+								Arguments: json.RawMessage(`{}`),
+							},
+						},
+					},
+				},
+			},
+			{
+				Message: llm.Message{
+					Role:    "assistant",
+					Content: "Located maestro and closed the tab.",
+				},
+			},
+		},
+	}
+
+	orch := agent.NewOrchestrator(reg, bridge, mockLLM, conv, nil)
+
+	var foundQuery, typedTarget, pressedKey string
+	var closedTab bool
+	send := func(env transport.Envelope) error {
+		switch env.Type {
+		case transport.TypeBrowserGetPageContent:
+			resEnv, _ := transport.NewEnvelope(transport.TypeBrowserResult, env.RequestID, env.SessionID, transport.BrowserResultPayload{
+				Success: true,
+				URL:     "https://github.com/meetcodz?tab=repositories",
+				Title:   "Repositories",
+			})
+			bridge.Resolve(resEnv)
+		case transport.TypeBrowserFindElements:
+			p, _ := transport.DecodePayload[transport.BrowserTextTargetPayload](env.Payload)
+			foundQuery = p.Text
+			resEnv, _ := transport.NewEnvelope(transport.TypeBrowserResult, env.RequestID, env.SessionID, transport.BrowserResultPayload{
+				Success: true,
+				URL:     "https://github.com/meetcodz?tab=repositories",
+				Elements: []transport.PageElement{
+					{Ref: "e61", Tag: "a", Region: "main", Label: "maestro"},
+				},
+			})
+			bridge.Resolve(resEnv)
+		case transport.TypeBrowserType:
+			p, _ := transport.DecodePayload[transport.BrowserTypePayload](env.Payload)
+			typedTarget = p.Target
+			resEnv, _ := transport.NewEnvelope(transport.TypeBrowserResult, env.RequestID, env.SessionID, transport.BrowserResultPayload{
+				Success: true,
+				URL:     "https://github.com/meetcodz?tab=repositories",
+			})
+			bridge.Resolve(resEnv)
+		case transport.TypeBrowserPressKey:
+			p, _ := transport.DecodePayload[transport.BrowserPressKeyPayload](env.Payload)
+			pressedKey = p.Key
+			resEnv, _ := transport.NewEnvelope(transport.TypeBrowserResult, env.RequestID, env.SessionID, transport.BrowserResultPayload{
+				Success: true,
+				URL:     "https://github.com/meetcodz?tab=repositories",
+			})
+			bridge.Resolve(resEnv)
+		case transport.TypeBrowserCloseTab:
+			closedTab = true
+			resEnv, _ := transport.NewEnvelope(transport.TypeBrowserResult, env.RequestID, env.SessionID, transport.BrowserResultPayload{
+				Success: true,
+				Message: "Closed tab.",
+			})
+			bridge.Resolve(resEnv)
+		}
+		return nil
+	}
+
+	orch.HandleCommand(context.Background(), send, "sess_tools", "req_tools", transport.UserCommandPayload{
+		Text: "find maestro, filter, escape, and close tab",
+	})
+
+	if foundQuery != "maestro" || typedTarget != "Find a repository" || pressedKey != "Escape" || !closedTab {
+		t.Fatalf("unexpected tool dispatch: find=%q target=%q key=%q closed=%v", foundQuery, typedTarget, pressedKey, closedTab)
+	}
+}

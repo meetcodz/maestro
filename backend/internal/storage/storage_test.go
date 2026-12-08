@@ -42,6 +42,10 @@ func TestSQLiteStoreAndConversationManager(t *testing.T) {
 	if err != nil || ghHint == "" {
 		t.Fatalf("expected default github.com site hint, got %q, %v", ghHint, err)
 	}
+	mailHint, err := store.GetSiteHint(ctx, "mail.google.com")
+	if err != nil || mailHint == "" {
+		t.Fatalf("expected default mail.google.com site hint, got %q, %v", mailHint, err)
+	}
 	if err := store.SaveSiteHint(ctx, "example.org", "Use top search box"); err != nil {
 		t.Fatalf("SaveSiteHint: %v", err)
 	}

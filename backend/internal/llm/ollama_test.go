@@ -69,3 +69,35 @@ func TestOllamaChatStreamWithToolCall(t *testing.T) {
 		t.Fatalf("unexpected tool calls: %+v", resp.Message.ToolCalls)
 	}
 }
+
+func TestOllamaChatStreamSendsImages(t *testing.T) {
+	var sawImage bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Messages []llm.Message `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err == nil {
+			if len(req.Messages) > 0 && len(req.Messages[0].Images) == 1 && req.Messages[0].Images[0] == "ZmFrZQ==" {
+				sawImage = true
+			}
+		}
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		_, _ = w.Write([]byte(`{"message":{"role":"assistant","content":"It is a bar chart."},"done":true}` + "\n"))
+	}))
+	defer srv.Close()
+
+	client := llm.NewOllamaClient(srv.URL, "qwen2.5vl:3b")
+	resp, err := client.ChatStream(context.Background(), llm.ChatRequest{
+		Messages: []llm.Message{{
+			Role:    "user",
+			Content: "Describe this chart",
+			Images:  []string{"ZmFrZQ=="},
+		}},
+	}, nil)
+	if err != nil {
+		t.Fatalf("ChatStream with images: %v", err)
+	}
+	if !sawImage || resp.Message.Content != "It is a bar chart." {
+		t.Fatalf("expected image forwarded and reply parsed, sawImage=%v, content=%q", sawImage, resp.Message.Content)
+	}
+}

@@ -16,10 +16,14 @@ export type EventType =
   | "browser.type"
   | "browser.scroll"
   | "browser.scroll_to_text"
+  | "browser.find_elements"
+  | "browser.press_key"
   | "browser.list_tabs"
   | "browser.switch_tab"
   | "browser.new_tab"
+  | "browser.close_tab"
   | "browser.go_back"
+  | "browser.inspect_screen"
   | "browser.result"
   | "tool.confirm_request"
   | "tool.confirm_response"
@@ -41,9 +45,18 @@ export interface AuthOKPayload {
   session_id: string;
 }
 
+export interface LatencyMetrics {
+  intent_ms: number;
+  snapshot_ms?: number;
+  llm_ttft_ms?: number;
+  tool_ms?: number;
+  e2e_ms: number;
+}
+
 export interface AssistantStatusPayload {
   state: string;
   message?: string;
+  metrics?: LatencyMetrics;
 }
 
 export interface AssistantMessagePayload {
@@ -71,12 +84,22 @@ export interface BrowserTextTargetPayload {
 
 export interface BrowserGetPageContentPayload {
   offset?: number;
+  tab_id?: number;
+}
+
+export interface BrowserInspectScreenPayload {
+  annotate?: boolean;
 }
 
 export interface BrowserTypePayload {
-  element_ref: string;
+  element_ref?: string;
+  target?: string;
   text: string;
   press_enter?: boolean;
+}
+
+export interface BrowserPressKeyPayload {
+  key: string;
 }
 
 export interface BrowserScrollPayload {
@@ -85,6 +108,10 @@ export interface BrowserScrollPayload {
 
 export interface BrowserSwitchTabPayload {
   tab_id: number;
+}
+
+export interface BrowserCloseTabPayload {
+  tab_id?: number;
 }
 
 export interface PageElement {
@@ -127,6 +154,8 @@ export interface BrowserResultPayload {
   total_length?: number;
   offset?: number;
   has_more?: boolean;
+  image_base64?: string;
+  expected_url?: string;
   message?: string;
   error?: string;
 }

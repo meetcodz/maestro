@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/browser-copilot/backend/internal/llm"
@@ -28,11 +29,15 @@ const (
 	ToolType           = "type"
 	ToolScroll         = "scroll"
 	ToolScrollToText   = "scroll_to_text"
+	ToolFindElements   = "find_elements"
+	ToolPressKey       = "press_key"
 	ToolListTabs       = "list_tabs"
 	ToolSwitchTab      = "switch_tab"
 	ToolNewTab         = "new_tab"
+	ToolCloseTab       = "close_tab"
 	ToolGoBack         = "go_back"
 	ToolSaveSiteHint   = "save_site_hint"
+	ToolInspectScreen  = "inspect_screen"
 )
 
 // Arguments represents validated tool arguments across all registered tools.
@@ -41,13 +46,17 @@ type Arguments struct {
 	NewTab     bool   `json:"new_tab,omitempty"`
 	Query      string `json:"query,omitempty"`
 	ElementRef string `json:"element_ref,omitempty"`
+	Target     string `json:"target,omitempty"`
 	Text       string `json:"text,omitempty"`
 	PressEnter bool   `json:"press_enter,omitempty"`
 	Direction  string `json:"direction,omitempty"`
+	Key        string `json:"key,omitempty"`
 	TabID      int    `json:"tab_id,omitempty"`
 	Offset     int    `json:"offset,omitempty"`
 	Domain     string `json:"domain,omitempty"`
 	Hint       string `json:"hint,omitempty"`
+	Question   string `json:"question,omitempty"`
+	Annotate   bool   `json:"annotate,omitempty"`
 }
 
 // Spec describes a registered browser tool, its JSON Schema, and its argument validator.
@@ -134,7 +143,7 @@ func NewDefaultRegistry() *Registry {
 	})
 	r.Register(Spec{
 		Name:        ToolGetPageContent,
-		Description: "Read the current webpage's readable text (chunked by offset), headings outline, selected text, numbered result cards, and interactive elements. Pass offset (e.g. 5000) when has_more is true to read further down a long page.",
+		Description: "Read a webpage's readable text (chunked by offset), headings outline, selected text, numbered result cards, and interactive elements. Defaults to the active tab; pass tab_id (from list_tabs) to read another tab without switching focus, or offset (e.g. 5000) when has_more is true.",
 		Risk:        RiskLow,
 		Parameters: map[string]any{
 			"type": "object",
@@ -143,11 +152,18 @@ func NewDefaultRegistry() *Registry {
 					"type":        "integer",
 					"description": "Character offset to start reading from (default 0). Use offset from previous chunk when has_more is true.",
 				},
+				"tab_id": map[string]any{
+					"type":        "integer",
+					"description": "Optional Chrome tab ID from list_tabs to read another open tab (e.g. when comparing tabs).",
+				},
 			},
 		},
 		Validate: func(args Arguments) (Arguments, error) {
 			if args.Offset < 0 {
 				return Arguments{}, errors.New("offset must be >= 0")
+			}
+			if args.TabID < 0 {
+				return Arguments{}, errors.New("tab_id must be >= 0")
 			}
 			return args, nil
 		},
@@ -222,15 +238,79 @@ func NewDefaultRegistry() *Registry {
 		},
 	})
 	r.Register(Spec{
+		Name:        ToolFindElements,
+		Description: "Search ALL interactive links, buttons, and inputs anywhere on the current page (including scrolled-off items like repo #25) matching a keyword and return their element_ref IDs.",
+		Risk:        RiskLow,
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"text": map[string]any{
+					"type":        "string",
+					"description": "Keyword, repo name, or label to find on the current page.",
+				},
+			},
+			"required": []string{"text"},
+		},
+		Validate: func(args Arguments) (Arguments, error) {
+			txt, err := ValidateMatchText(args.Text)
+			if err != nil {
+				return Arguments{}, err
+			}
+			args.Text = txt
+			return args, nil
+		},
+	})
+	r.Register(Spec{
+		Name:        ToolPressKey,
+		Description: "Send a keyboard key press to the current page (e.g. Escape to close dialogs, / to open search, Tab, Enter, ArrowDown, ArrowUp).",
+		Risk:        RiskLow,
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"key": map[string]any{
+					"type":        "string",
+					"description": "Key name: Escape, Enter, Tab, ArrowDown, ArrowUp, or /",
+				},
+			},
+			"required": []string{"key"},
+		},
+		Validate: func(args Arguments) (Arguments, error) {
+			k := strings.TrimSpace(args.Key)
+			lower := strings.ToLower(k)
+			aliases := map[string]string{
+				"esc":       "Escape",
+				"escape":    "Escape",
+				"enter":     "Enter",
+				"return":    "Enter",
+				"tab":       "Tab",
+				"arrowdown": "ArrowDown",
+				"down":      "ArrowDown",
+				"arrowup":   "ArrowUp",
+				"up":        "ArrowUp",
+				"/":         "/",
+			}
+			norm, ok := aliases[lower]
+			if !ok {
+				return Arguments{}, fmt.Errorf("unsupported key %q (use Escape, Enter, Tab, ArrowDown, ArrowUp, or /)", args.Key)
+			}
+			args.Key = norm
+			return args, nil
+		},
+	})
+	r.Register(Spec{
 		Name:        ToolType,
-		Description: "Type text into an input or search box on the current page using its element_ref from get_page_content.",
+		Description: "Type text into an input, textarea, or rich editor on the current page. Prefer passing target (e.g. 'Subject', 'To recipients', 'Message Body', 'Find a repository') or element_ref from the latest snapshot.",
 		Risk:        RiskLow,
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"element_ref": map[string]any{
 					"type":        "string",
-					"description": "Input element reference ID returned by get_page_content, such as e3.",
+					"description": "Optional element_ref from latest snapshot (e.g. e4).",
+				},
+				"target": map[string]any{
+					"type":        "string",
+					"description": "Semantic field label/placeholder (e.g. 'To recipients', 'Subject', 'Message Body', 'Find a repository'). Resilient to DOM renumbering.",
 				},
 				"text": map[string]any{
 					"type":        "string",
@@ -238,21 +318,34 @@ func NewDefaultRegistry() *Registry {
 				},
 				"press_enter": map[string]any{
 					"type":        "boolean",
-					"description": "Set true to submit/press Enter after typing (useful for search bars).",
+					"description": "Set true to submit/press Enter after typing (useful for search bars and email To chips).",
 				},
 			},
-			"required": []string{"element_ref", "text"},
+			"required": []string{"text"},
 		},
 		Validate: func(args Arguments) (Arguments, error) {
-			ref, err := ValidateElementRef(args.ElementRef)
-			if err != nil {
-				return Arguments{}, err
+			args.Target = strings.TrimSpace(args.Target)
+			if args.ElementRef == "" && args.Target == "" {
+				return Arguments{}, errors.New("either element_ref or target field label is required")
+			}
+			if args.ElementRef != "" {
+				ref, err := ValidateElementRef(args.ElementRef)
+				if err != nil {
+					if args.Target == "" {
+						return Arguments{}, err
+					}
+					args.ElementRef = ""
+				} else {
+					args.ElementRef = ref
+				}
+			}
+			if len(args.Target) > 120 {
+				return Arguments{}, errors.New("target must be <= 120 characters")
 			}
 			txt, err := ValidateTypeText(args.Text)
 			if err != nil {
 				return Arguments{}, err
 			}
-			args.ElementRef = ref
 			args.Text = txt
 			return args, nil
 		},
@@ -322,6 +415,26 @@ func NewDefaultRegistry() *Registry {
 		Validate: func(args Arguments) (Arguments, error) { return args, nil },
 	})
 	r.Register(Spec{
+		Name:        ToolCloseTab,
+		Description: "Close a browser tab (defaults to the active tab, or pass tab_id from list_tabs).",
+		Risk:        RiskLow,
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"tab_id": map[string]any{
+					"type":        "integer",
+					"description": "Optional Chrome tab ID from list_tabs to close. Omit to close the current active tab.",
+				},
+			},
+		},
+		Validate: func(args Arguments) (Arguments, error) {
+			if args.TabID < 0 {
+				return Arguments{}, errors.New("tab_id must be >= 0")
+			}
+			return args, nil
+		},
+	})
+	r.Register(Spec{
 		Name:        ToolGoBack,
 		Description: "Navigate back to the previous page in the active browser tab's history.",
 		Risk:        RiskLow,
@@ -333,18 +446,18 @@ func NewDefaultRegistry() *Registry {
 	})
 	r.Register(Spec{
 		Name:        ToolSaveSiteHint,
-		Description: "Save a short, reusable navigation tip for a website domain (e.g. github.com) so future requests know where key menus or search inputs live.",
+		Description: "Save a short, reusable navigation tip or workflow skill for a website domain (e.g. github.com, mail.google.com) so future requests follow the learned steps.",
 		Risk:        RiskLow,
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"domain": map[string]any{
 					"type":        "string",
-					"description": "Website hostname, e.g. github.com",
+					"description": "Website hostname, e.g. github.com or mail.google.com",
 				},
 				"hint": map[string]any{
 					"type":        "string",
-					"description": "Concise navigation tip (max 300 chars).",
+					"description": "Concise navigation tip or step-by-step skill (max 800 chars).",
 				},
 			},
 			"required": []string{"domain", "hint"},
@@ -353,8 +466,32 @@ func NewDefaultRegistry() *Registry {
 			if args.Domain == "" || len(args.Domain) > 120 {
 				return Arguments{}, errors.New("domain must be 1..120 characters")
 			}
-			if args.Hint == "" || len(args.Hint) > 300 {
-				return Arguments{}, errors.New("hint must be 1..300 characters")
+			if args.Hint == "" || len(args.Hint) > 800 {
+				return Arguments{}, errors.New("hint must be 1..800 characters")
+			}
+			return args, nil
+		},
+	})
+	r.Register(Spec{
+		Name:        ToolInspectScreen,
+		Description: "Capture a screenshot of the visible browser tab (optionally drawing numbered [e1], [e2] badges over interactive elements) and inspect visual content such as images, charts, maps, or unlabeled icons.",
+		Risk:        RiskLow,
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"question": map[string]any{
+					"type":        "string",
+					"description": "What to look for or describe in the screenshot.",
+				},
+				"annotate": map[string]any{
+					"type":        "boolean",
+					"description": "Draw numbered element_ref badges ([e1], [e2]...) on screen before capturing (default true).",
+				},
+			},
+		},
+		Validate: func(args Arguments) (Arguments, error) {
+			if len(args.Question) > 500 {
+				return Arguments{}, errors.New("question exceeds 500 characters")
 			}
 			return args, nil
 		},

@@ -1,7 +1,7 @@
 import type { BrowserResultPayload } from "../messaging/protocol";
 import { isAllowedHttpUrl } from "./navigate";
 
-async function sendToTab(
+export async function sendToTab(
   tabId: number,
   message: unknown
 ): Promise<BrowserResultPayload> {
@@ -59,19 +59,34 @@ function waitForNavigationIfLoading(
 
 export async function runOnActivePage(
   message: unknown,
-  refreshElementsAfterMs = 0
+  refreshElementsAfterMs = 0,
+  targetTabId?: number
 ): Promise<BrowserResultPayload> {
-  const [activeTab] = await chrome.tabs.query({
-    active: true,
-    currentWindow: true,
-  });
-  if (!activeTab?.id) {
+  let targetTab: chrome.tabs.Tab | undefined;
+  if (targetTabId && targetTabId > 0) {
+    targetTab = await chrome.tabs.get(targetTabId).catch(() => undefined);
+    if (!targetTab?.id) {
+      return {
+        success: false,
+        error: `Tab ${targetTabId} no longer exists.`,
+      };
+    }
+  } else {
+    const [activeTab] = await chrome.tabs.query({
+      active: true,
+      currentWindow: true,
+    });
+    targetTab = activeTab;
+  }
+
+  if (!targetTab?.id) {
     return {
       success: false,
       error: "No active browser tab found.",
     };
   }
-  const url = activeTab.url ?? "";
+  const tabId = targetTab.id;
+  const url = targetTab.url ?? "";
   if (!isAllowedHttpUrl(url)) {
     return {
       success: false,
@@ -79,22 +94,29 @@ export async function runOnActivePage(
     };
   }
 
-  const res = await sendToTab(activeTab.id, message);
+  const res = await sendToTab(tabId, message);
   if (res.success && refreshElementsAfterMs > 0) {
     await new Promise((r) => setTimeout(r, refreshElementsAfterMs));
-    let tab = await chrome.tabs.get(activeTab.id).catch(() => undefined);
-    // Poll briefly for SPA/Turbo navigations (which change URL without tab.status === "loading").
-    const deadline = Date.now() + 1000;
+    let tab = await chrome.tabs.get(tabId).catch(() => undefined);
+    // Link clicks (e.g. GitHub Turbo) may pushState after an async fetch; allow up to 2.5s when expected_url differs.
+    const pollBudgetMs = res.expected_url && res.expected_url !== url ? 2500 : 900;
+    const deadline = Date.now() + pollBudgetMs;
     while (tab && tab.url === url && tab.status !== "loading" && Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 200));
-      tab = await chrome.tabs.get(activeTab.id).catch(() => undefined);
+      await new Promise((r) => setTimeout(r, 150));
+      tab = await chrome.tabs.get(tabId).catch(() => undefined);
     }
     if (tab?.status === "loading") {
-      await waitForNavigationIfLoading(activeTab.id);
-      tab = await chrome.tabs.get(activeTab.id).catch(() => undefined);
+      await waitForNavigationIfLoading(tabId, 3000);
+      tab = await chrome.tabs.get(tabId).catch(() => undefined);
+    } else if (tab && tab.url !== url) {
+      // Allow SPA fragment/Turbo DOM swap to settle after URL updates.
+      await new Promise((r) => setTimeout(r, 250));
     }
     if (tab && isAllowedHttpUrl(tab.url ?? "")) {
-      const snapshot = await sendToTab(activeTab.id, { action: "get_elements" }).catch(
+      if ((tab.url ?? "").includes("?compose=")) {
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      const snapshot = await sendToTab(tabId, { action: "get_elements" }).catch(
         () => undefined
       );
       res.url = tab.url ?? snapshot?.url ?? res.url;
@@ -112,13 +134,15 @@ export async function runOnActivePage(
         }
       }
       if (res.url && res.url !== url) {
-        res.message = `${res.message ?? "Completed."} Navigated to ${res.url} (${res.title || "loaded"}). If this completes the user's open/navigate request, stop calling tools and confirm in one short sentence without summarizing page sections unless asked.`;
+        res.message = `${res.message ?? "Completed."} Navigated to ${res.url} (${res.title || "loaded"}).`;
+      } else if (res.expected_url && res.expected_url !== url) {
+        res.message = `${res.message ?? "Completed."} (URL is still ${url} instead of ${res.expected_url} — page has not navigated yet)`;
       } else if (res.url === url && res.message?.startsWith("Clicked")) {
         res.message += " (URL unchanged; inspect updated elements for any opened menu or modal)";
       }
     }
   } else if (res.success) {
-    res.tab_id = activeTab.id;
+    res.tab_id = tabId;
   }
   return res;
 }

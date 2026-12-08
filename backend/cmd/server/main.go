@@ -101,6 +101,11 @@ func main() {
 
 	convMgr := conversation.NewManager(store, 20)
 	ollamaClient := llm.NewOllamaClient(os.Getenv("COPILOT_OLLAMA_URL"), os.Getenv("COPILOT_OLLAMA_MODEL"))
+	visionModel := os.Getenv("COPILOT_OLLAMA_VISION_MODEL")
+	if visionModel == "" {
+		visionModel = llm.DefaultVisionModel
+	}
+	visionClient := llm.NewOllamaClient(os.Getenv("COPILOT_OLLAMA_URL"), visionModel)
 
 	health := ollamaClient.HealthCheck(context.Background())
 	if health.Reachable && health.ModelInstalled {
@@ -116,6 +121,13 @@ func main() {
 		}()
 	} else {
 		logger.Warn("local ollama not ready yet", "model", health.Model, "reachable", health.Reachable, "detail", health.Error)
+	}
+
+	visionHealth := visionClient.HealthCheck(context.Background())
+	if visionHealth.Reachable && visionHealth.ModelInstalled {
+		logger.Info("local ollama vision model ready", "model", visionHealth.Model)
+	} else {
+		logger.Info("vision model not installed (optional for inspect_screen)", "model", visionHealth.Model)
 	}
 
 	registry := tools.NewDefaultRegistry()
@@ -135,7 +147,7 @@ func main() {
 				sessionMgr:   session.NewManager(),
 				bridge:       bridge,
 				confirmGate:  confirmGate,
-				orchestrator: agent.NewOrchestrator(registry, bridge, ollamaClient, convMgr, confirmGate),
+				orchestrator: agent.NewOrchestrator(registry, bridge, ollamaClient, convMgr, confirmGate).WithVisionClient(visionClient),
 			}
 		},
 	})

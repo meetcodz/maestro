@@ -15,7 +15,8 @@ import (
 
 const (
 	DefaultOllamaURL   = "http://127.0.0.1:11434"
-	DefaultOllamaModel = "qwen2.5:3b"
+	DefaultOllamaModel = "qwen2.5:7b"
+	DefaultVisionModel = "qwen2.5vl:3b"
 	defaultKeepAlive   = "15m"
 	defaultNumCtx      = 8192
 )
@@ -160,9 +161,11 @@ func (c *OllamaClient) Warmup(ctx context.Context) error {
 }
 
 type ollamaChatChunk struct {
-	Message Message `json:"message"`
-	Done    bool    `json:"done"`
-	Error   string  `json:"error,omitempty"`
+	Message         Message `json:"message"`
+	Done            bool    `json:"done"`
+	Error           string  `json:"error,omitempty"`
+	PromptEvalCount int     `json:"prompt_eval_count,omitempty"`
+	EvalCount       int     `json:"eval_count,omitempty"`
 }
 
 // ChatStream sends a streaming /api/chat request and invokes onDelta for content chunks.
@@ -191,6 +194,7 @@ func (c *OllamaClient) ChatStream(
 		return ChatResponse{}, fmt.Errorf("marshal ollama chat request: %w", err)
 	}
 
+	start := time.Now()
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/api/chat", bytes.NewReader(bodyBytes))
 	if err != nil {
 		return ChatResponse{}, fmt.Errorf("build ollama request: %w", err)
@@ -213,6 +217,8 @@ func (c *OllamaClient) ChatStream(
 
 	var contentBuf strings.Builder
 	var toolCalls []ToolCall
+	var ttftMs int64
+	var promptTokens, evalTokens int
 
 	for scanner.Scan() {
 		line := bytes.TrimSpace(scanner.Bytes())
@@ -226,6 +232,10 @@ func (c *OllamaClient) ChatStream(
 		}
 		if chunk.Error != "" {
 			return ChatResponse{}, errors.New(chunk.Error)
+		}
+
+		if ttftMs == 0 && (chunk.Message.Content != "" || len(chunk.Message.ToolCalls) > 0) {
+			ttftMs = time.Since(start).Milliseconds()
 		}
 
 		if chunk.Message.Content != "" {
@@ -242,6 +252,8 @@ func (c *OllamaClient) ChatStream(
 		}
 
 		if chunk.Done {
+			promptTokens = chunk.PromptEvalCount
+			evalTokens = chunk.EvalCount
 			break
 		}
 	}
@@ -250,11 +262,22 @@ func (c *OllamaClient) ChatStream(
 		return ChatResponse{}, fmt.Errorf("read ollama stream: %w", err)
 	}
 
+	totalMs := time.Since(start).Milliseconds()
+	if ttftMs == 0 {
+		ttftMs = totalMs
+	}
+
 	return ChatResponse{
 		Message: Message{
 			Role:      "assistant",
 			Content:   contentBuf.String(),
 			ToolCalls: toolCalls,
+		},
+		Metrics: StreamMetrics{
+			TTFTMs:          ttftMs,
+			TotalMs:         totalMs,
+			PromptEvalCount: promptTokens,
+			EvalCount:       evalTokens,
 		},
 	}, nil
 }

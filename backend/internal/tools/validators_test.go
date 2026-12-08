@@ -60,3 +60,26 @@ func TestValidateElementRefAndScroll(t *testing.T) {
 		t.Fatalf("expected invalid scroll direction to fail")
 	}
 }
+
+func TestValidateNewAndUpgradedTools(t *testing.T) {
+	reg := tools.NewDefaultRegistry()
+
+	if _, args, err := reg.Validate(tools.ToolType, tools.Arguments{Target: "Subject", Text: "Hello"}); err != nil || args.Target != "Subject" {
+		t.Fatalf("expected semantic target type to pass, got %+v, %v", args, err)
+	}
+	if _, _, err := reg.Validate(tools.ToolType, tools.Arguments{Text: "Hello"}); err == nil {
+		t.Fatalf("expected type without element_ref or target to fail")
+	}
+	if _, args, err := reg.Validate(tools.ToolPressKey, tools.Arguments{Key: "esc"}); err != nil || args.Key != "Escape" {
+		t.Fatalf("expected esc to normalize to Escape, got %+v, %v", args, err)
+	}
+	if _, _, err := reg.Validate(tools.ToolPressKey, tools.Arguments{Key: "Alt+F4"}); err == nil {
+		t.Fatalf("expected unsupported key to fail")
+	}
+	if _, args, err := reg.Validate(tools.ToolFindElements, tools.Arguments{Text: "maestro"}); err != nil || args.Text != "maestro" {
+		t.Fatalf("expected find_elements to validate, got %+v, %v", args, err)
+	}
+	if _, _, err := reg.Validate(tools.ToolCloseTab, tools.Arguments{}); err != nil {
+		t.Fatalf("expected close_tab with default active tab to pass, got %v", err)
+	}
+}

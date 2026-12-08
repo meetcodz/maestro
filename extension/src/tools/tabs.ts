@@ -1,14 +1,23 @@
 import type {
+  BrowserCloseTabPayload,
   BrowserResultPayload,
   BrowserSwitchTabPayload,
   TabInfo,
 } from "../messaging/protocol";
 
-export async function runGetCurrentTab(): Promise<BrowserResultPayload> {
-  const [activeTab] = await chrome.tabs.query({
+async function findActiveTab(): Promise<chrome.tabs.Tab | undefined> {
+  let [activeTab] = await chrome.tabs.query({
     active: true,
-    currentWindow: true,
+    lastFocusedWindow: true,
   });
+  if (!activeTab?.id) {
+    [activeTab] = await chrome.tabs.query({ active: true });
+  }
+  return activeTab;
+}
+
+export async function runGetCurrentTab(): Promise<BrowserResultPayload> {
+  const activeTab = await findActiveTab();
   if (!activeTab) {
     return {
       success: false,
@@ -24,7 +33,10 @@ export async function runGetCurrentTab(): Promise<BrowserResultPayload> {
 }
 
 export async function runListTabs(): Promise<BrowserResultPayload> {
-  const tabs = await chrome.tabs.query({ currentWindow: true });
+  let tabs = await chrome.tabs.query({ lastFocusedWindow: true });
+  if (tabs.length === 0) {
+    tabs = await chrome.tabs.query({});
+  }
   const mapped: TabInfo[] = tabs
     .filter((t) => t.id !== undefined)
     .map((t) => ({
@@ -72,11 +84,34 @@ export async function runNewTab(): Promise<BrowserResultPayload> {
   };
 }
 
+export async function runCloseTab(
+  payload?: BrowserCloseTabPayload
+): Promise<BrowserResultPayload> {
+  let targetId = payload?.tab_id;
+  if (!targetId || targetId <= 0) {
+    const active = await findActiveTab();
+    targetId = active?.id;
+  }
+  if (!targetId) {
+    return {
+      success: false,
+      error: "No active browser tab found to close.",
+    };
+  }
+  await chrome.tabs.remove(targetId);
+  await new Promise((r) => setTimeout(r, 150));
+  const nextActive = await findActiveTab();
+  return {
+    success: true,
+    tab_id: nextActive?.id,
+    url: nextActive?.url ?? "",
+    title: nextActive?.title ?? "",
+    message: `Closed tab ${targetId}.`,
+  };
+}
+
 export async function runGoBack(): Promise<BrowserResultPayload> {
-  const [activeTab] = await chrome.tabs.query({
-    active: true,
-    currentWindow: true,
-  });
+  const activeTab = await findActiveTab();
   if (!activeTab?.id) {
     return {
       success: false,

@@ -32,7 +32,11 @@ func main() {
 			status = "PASS"
 			passed++
 		}
-		fmt.Printf("[%s] %-26s (%5d ms, %d tool calls)\n", status, r.Name, r.DurationMs, len(r.ToolTraces))
+		ttft := "-"
+		if r.Metrics != nil && r.Metrics.LLMTTFTMs > 0 {
+			ttft = fmt.Sprintf("%dms", r.Metrics.LLMTTFTMs)
+		}
+		fmt.Printf("[%s] %-26s (%5d ms, ttft=%-7s, %d tool calls)\n", status, r.Name, r.DurationMs, ttft, len(r.ToolTraces))
 		if !r.Passed {
 			fmt.Printf("       reason: %s\n", r.Error)
 			fmt.Printf("       reply : %s\n", r.FinalReply)
